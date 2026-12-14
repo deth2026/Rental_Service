@@ -253,7 +253,9 @@ class BookingController extends Controller
         if ($user && $user->role !== 'admin' && $user->role !== 'shop_owner') {
             // Customers: availability data for one shop (no personal details), or their own bookings.
             if ($request->filled('shop_id')) {
-                $occupancy = Booking::where('shop_id', (int) $request->query('shop_id'))
+                // setEagerLoads([]): the model's $with would otherwise attach the customer.
+                $occupancy = Booking::query()->setEagerLoads([])
+                    ->where('shop_id', (int) $request->query('shop_id'))
                     ->whereNotIn('status', ['completed', 'cancelled', 'canceled', 'returned'])
                     ->get(['id', 'vehicle_id', 'shop_id', 'status', 'start_date', 'total_days']);
 
