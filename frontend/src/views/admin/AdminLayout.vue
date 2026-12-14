@@ -1,4 +1,5 @@
 <script setup>
+import { API_BASE } from '@/services/apiBase'
 import { computed, onBeforeUnmount, onMounted, ref, useAttrs, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -251,7 +252,7 @@ const fetchUserProfile = async () => {
   const token = localStorage.getItem('auth_token')
   if (!token) return
   try {
-    const response = await fetch('/api/auth/me', {
+    const response = await fetch(`${API_BASE}/auth/me`, {
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/json'

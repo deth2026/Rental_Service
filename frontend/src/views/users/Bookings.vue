@@ -1,4 +1,5 @@
 <script setup>
+import { API_BASE } from '@/services/apiBase'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { vehicleService, userService } from '../../services/database.js'
@@ -156,7 +157,7 @@ const fetchVehicleFromApi = async (id) => {
   const headers = { Accept: 'application/json' }
   if (token) headers.Authorization = `Bearer ${token}`
 
-  const response = await fetch(`/api/vehicles/${id}`, { headers })
+  const response = await fetch(`${API_BASE}/vehicles/${id}`, { headers })
   if (!response.ok) {
     throw new Error('Failed to load vehicle from API')
   }

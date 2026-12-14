@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Booking;
+use App\Models\Shop;
 use App\Models\Vehicle;
 use App\Services\NotificationService;
 use Illuminate\Http\Request;
@@ -19,6 +20,35 @@ class BookingController extends Controller
         'confirmed',
         'paid',
     ];
+
+    private const CUSTOMER_CREATE_STATUSES = ['pending', 'pending_payment'];
+
+    private function isAdmin($user): bool
+    {
+        return $user && $user->role === 'admin';
+    }
+
+    private function ownsBookingShop($user, Booking $booking): bool
+    {
+        if (!$user) {
+            return false;
+        }
+
+        $shopIds = Shop::where('owner_id', $user->id)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        if (empty($shopIds)) {
+            return false;
+        }
+
+        $booking->loadMissing('vehicle');
+
+        return in_array((int) $booking->shop_id, $shopIds, true)
+            || in_array((int) ($booking->vehicle?->shop_id), $shopIds, true);
+    }
+
+    private function isBookingCustomer($user, Booking $booking): bool
+    {
+        return $user && (int) $booking->user_id === (int) $user->id;
+    }
 
     private function normalizeNullableString(mixed $value): ?string
     {
@@ -220,7 +250,18 @@ class BookingController extends Controller
         $query = Booking::with(['vehicle', 'user', 'shop', 'payment'])
             ->orderBy('created_at', 'desc');
 
-        if ($user && $user->role === 'shop_owner') {
+        if ($user && $user->role !== 'admin' && $user->role !== 'shop_owner') {
+            // Customers: availability data for one shop (no personal details), or their own bookings.
+            if ($request->filled('shop_id')) {
+                $occupancy = Booking::where('shop_id', (int) $request->query('shop_id'))
+                    ->whereNotIn('status', ['completed', 'cancelled', 'canceled', 'returned'])
+                    ->get(['id', 'vehicle_id', 'shop_id', 'status', 'start_date', 'total_days']);
+
+                return response()->json(['data' => $occupancy]);
+            }
+
+            $query->where('user_id', $user->id);
+        } elseif ($user && $user->role === 'shop_owner') {
             $shopIds = \App\Models\Shop::where('owner_id', $user->id)->pluck('id');
 
             if ($shopIds->isEmpty()) {
@@ -364,7 +405,7 @@ class BookingController extends Controller
               $bookings = Booking::whereIn('shop_id', $shops)
                   ->with(['vehicle.shop', 'user', 'bookingStatusLogs', 'payment'])
                   ->orderBy('created_at', 'desc')
-                  ->paginate(25);
+                  ->get();
             
             $formattedBookings = $bookings->map(function ($booking) {
                 $vehicle = $booking->vehicle;
@@ -455,81 +496,21 @@ class BookingController extends Controller
         }
     }
 
-    /**
-     * Get payments data from bookings table for shop payments dashboard
-     */
-    public function shopPayments(Request $request)
-    {
-        try {
-            $user = Auth::user();
-
-            $query = \App\Models\Booking::with(['payment', 'user', 'vehicle'])
-                ->orderBy('created_at', 'desc');
-
-            // If user is not admin, include bookings from all shops owned by this user
-            if ($user->role !== 'admin') {
-                $shopIds = \App\Models\Shop::where('owner_id', $user->id)->pluck('id');
-
-                if ($shopIds->isEmpty()) {
-                    return response()->json([]);
-                }
-
-                $query->whereHas('vehicle', function ($vehicleQuery) use ($shopIds) {
-                    $vehicleQuery->whereIn('shop_id', $shopIds);
-                });
-            }
-
-            $bookings = $query->get();
-
-            // Map bookings to payment format
-            $formattedPayments = $bookings->map(function ($booking) {
-                $vehicleName = $booking->vehicle?->name
-                    ?? $booking->vehicle?->model
-                    ?? $booking->vehicle?->brand
-                    ?? 'Unknown Vehicle';
-
-                return [
-                    'id' => $booking->payment?->id ?? $booking->id,
-                    'payment_id' => $booking->payment?->id,
-                    'booking_id' => $booking->id,
-                    'shop_id' => $booking->shop_id, // Include shop_id for debugging
-                    'transaction_id' => $booking->payment?->transaction_id ?? 'BK-' . $booking->id,
-                    'amount' => (float) ($booking->payment?->amount ?? $booking->total_price ?? 0),
-                    'status' => $booking->status ?? 'pending',
-                    'raw_status' => $booking->status ?? 'pending',
-                    'payment_status' => $booking->payment?->payment_status ?? $booking->status ?? 'pending',
-                    'paid_at' => $booking->payment?->paid_at ?? $booking->created_at,
-                    'created_at' => $booking->created_at,
-                    'booking' => [
-                        'id' => $booking->id,
-                        'status' => $booking->status ?? 'pending',
-                        'total_price' => $booking->total_price ?? 0,
-                        'user' => [
-                            'name' => $booking->user?->name ?? 'Unknown User',
-                            'email' => $booking->user?->email ?? ''
-                        ],
-                        'vehicle' => [
-                            'title' => $vehicleName,
-                            'name' => $vehicleName,
-                            'type' => $booking->vehicle?->type ?? ''
-                        ]
-                    ]
-                ];
-            });
-
-            return response()->json($formattedPayments);
-            
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => 'Error fetching payments: ' . $e->getMessage(),
-                'trace' => $e->getTraceAsString()
-            ], 500);
-        }
-    }
-
     public function store(Request $request)
     {
         $validated = $this->validateBookingPayload($request);
+
+        // The shop always comes from the vehicle, never from the client.
+        $vehicle = Vehicle::find($validated['vehicle_id']);
+        if ($vehicle?->shop_id) {
+            $validated['shop_id'] = $vehicle->shop_id;
+        }
+
+        // Customers can only open new bookings; they cannot create them as paid/completed.
+        if (!$this->isAdmin($request->user())) {
+            $status = strtolower((string) ($validated['status'] ?? 'pending'));
+            $validated['status'] = in_array($status, self::CUSTOMER_CREATE_STATUSES, true) ? $status : 'pending';
+        }
 
         $record = Booking::create($validated);
 
@@ -539,13 +520,36 @@ class BookingController extends Controller
         return response()->json($record, 201);
     }
 
-    public function show(Booking $booking)
+    public function show(Request $request, Booking $booking)
     {
+        $user = $request->user();
+        if (!$this->isAdmin($user) && !$this->isBookingCustomer($user, $booking) && !$this->ownsBookingShop($user, $booking)) {
+            return response()->json(['message' => 'Unauthorized to view this booking.'], 403);
+        }
+
         return response()->json($booking);
     }
 
     public function update(Request $request, Booking $booking)
     {
+        $user = $request->user();
+        $isStaff = $this->isAdmin($user) || $this->ownsBookingShop($user, $booking);
+
+        if (!$isStaff) {
+            if (!$this->isBookingCustomer($user, $booking)) {
+                return response()->json(['message' => 'Unauthorized to update this booking.'], 403);
+            }
+
+            // A customer may only cancel their own booking.
+            if (strtolower((string) $request->input('status')) !== 'cancelled') {
+                return response()->json(['message' => 'You can only cancel your booking.'], 403);
+            }
+            if (in_array(strtolower((string) $booking->status), ['completed', 'cancelled'], true)) {
+                return response()->json(['message' => 'This booking can no longer be cancelled.'], 422);
+            }
+            $request->replace(['status' => 'cancelled']);
+        }
+
         $validated = $this->validateBookingPayload($request, $booking);
         
         // Track if status is changing to completed
@@ -569,8 +573,13 @@ class BookingController extends Controller
         return response()->json($booking->fresh());
     }
 
-    public function destroy(Booking $booking)
+    public function destroy(Request $request, Booking $booking)
     {
+        $user = $request->user();
+        if (!$this->isAdmin($user) && !$this->ownsBookingShop($user, $booking)) {
+            return response()->json(['message' => 'Unauthorized to delete this booking.'], 403);
+        }
+
         $booking->delete();
 
         return response()->json(['message' => 'Booking deleted successfully']);

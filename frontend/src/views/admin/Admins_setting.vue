@@ -168,6 +168,7 @@
 </template>
 
 <script setup>
+import { API_BASE, API_ORIGIN } from '@/services/apiBase'
 import { ref, onMounted, watch, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import '@/css/Admin_setting.css'
@@ -221,7 +222,7 @@ const refreshUserProfile = async () => {
   // First try to get fresh data from API
   try {
     const token = localStorage.getItem('auth_token')
-    const res = await fetch('/api/auth/me', {
+    const res = await fetch(`${API_BASE}/auth/me`, {
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/json'
@@ -277,7 +278,7 @@ const resolveImageUrl = (path) => {
   }
   
   // Otherwise, prepend /storage/ to make it accessible
-  return `/storage/${path}`;
+  return `${API_ORIGIN}/storage/${path}`;
 }
 
 const profileAvatarUrl = computed(() => {
@@ -319,7 +320,7 @@ const fetchAdminStats = async () => {
       headers['Authorization'] = `Bearer ${token}`
     }
     
-    const response = await fetch('/api/admin/stats', { headers })
+    const response = await fetch(`${API_BASE}/admin/stats`, { headers })
     if (!response.ok) {
       throw new Error('Failed to fetch stats')
     }
@@ -357,7 +358,7 @@ const fetchAdminStats = async () => {
         headers['Authorization'] = `Bearer ${token}`
       }
       
-      const shopsResponse = await fetch('/api/shops', { headers })
+      const shopsResponse = await fetch(`${API_BASE}/shops`, { headers })
       if (shopsResponse.ok) {
         const shopsData = await shopsResponse.json()
         totalShops.value = Array.isArray(shopsData) ? shopsData.length : (shopsData.data?.length || 0)
@@ -373,7 +374,7 @@ const fetchUserProfile = async () => {
   const token = localStorage.getItem('auth_token')
   if (!token) return
   try {
-    const response = await fetch('/api/auth/me', {
+    const response = await fetch(`${API_BASE}/auth/me`, {
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/json'

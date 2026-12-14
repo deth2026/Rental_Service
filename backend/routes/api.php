@@ -46,12 +46,6 @@ Route::middleware('auth:sanctum')->get('/auth-user', function (Request $request)
     return $request->user();
 });
 
-Route::get('/test', function () {
-    return response()->json([
-        'message' => 'Hello from Laravel Backend',
-    ]);
-});
-
 Route::get('/admin/exists', function () {
     $hasAdmin = User::where('role', 'admin')->exists();
     return response()->json(['has_admin' => $hasAdmin]);
@@ -62,14 +56,14 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/users/logout', [UserController::class, 'logout']);
     Route::get('/notifications', [NotificationController::class, 'index']);
     Route::post('/notifications', [NotificationController::class, 'store']);
-    Route::patch('/notifications/{notification}', [NotificationController::class, 'update']);
     Route::patch('/notifications/mark-all', [NotificationController::class, 'markAllAsRead']);
+    Route::patch('/notifications/{notification}', [NotificationController::class, 'update']);
     Route::apiResource('messages', MessageController::class)->only(['index', 'store']);
 });
 
 // Admin only routes
 Route::middleware(['auth:sanctum', 'role:admin'])->group(function () {
-    Route::apiResource('users', UserController::class)->except(['create', 'edit']);
+    Route::apiResource('users', UserController::class)->except(['create', 'edit', 'update']);
     Route::apiResource('categories', CategoryController::class);
     Route::apiResource('cities', CityController::class)->except(['index']);
     Route::get('admin/stats', [AdminController::class, 'stats']);
@@ -89,11 +83,9 @@ Route::middleware(['auth:sanctum', 'role:admin,shop_owner'])->group(function () 
     Route::apiResource('loyalty-points', LoyaltyPointController::class);
 });
 
-// User routes - make update public for testing (remove auth for now)
-Route::put('/users/{user}', [UserController::class, 'update']);
-
-// Authenticated user routes
+// Authenticated user routes (UserController checks: admin, or the user themselves)
 Route::middleware('auth:sanctum')->group(function () {
+    Route::put('/users/{user}', [UserController::class, 'update']);
     Route::post('/users/{user}/avatar', [UserController::class, 'uploadAvatar']);
     Route::delete('/users/{user}/avatar', [UserController::class, 'removeAvatar']);
 });
@@ -103,8 +95,6 @@ Route::middleware('auth:sanctum')->group(function () {
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/users/{id}/update-profile', [UserController::class, 'updateProfile']);
     Route::post('/users/{id}/change-password', [UserController::class, 'changePassword']);
-    Route::post('/users/{id}/avatar', [UserController::class, 'uploadAvatar']);
-    Route::delete('/users/{id}/avatar', [UserController::class, 'removeAvatar']);
 });
 
 // Public shop routes (for customer/user shop listing)

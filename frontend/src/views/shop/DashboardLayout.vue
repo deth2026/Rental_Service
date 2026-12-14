@@ -1,4 +1,5 @@
 <script setup>
+import { API_ORIGIN } from '@/services/apiBase'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -182,7 +183,7 @@ const normalizeVehicleImageUrl = (url) => {
   }
   const normalized = String(url).replace(/^\/+/, "");
   if (normalized.startsWith("storage/")) return `/${normalized}`;
-  if (normalized.startsWith("vehicles/")) return `/storage/${normalized}`;
+  if (normalized.startsWith("vehicles/")) return `${API_ORIGIN}/storage/${normalized}`;
   return `/${normalized}`;
 };
 

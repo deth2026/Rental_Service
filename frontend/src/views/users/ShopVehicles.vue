@@ -1,4 +1,5 @@
 <script setup>
+import { API_ORIGIN } from '@/services/apiBase'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { vehicleApi, shopApi, ratingApi } from '@/services/api'
@@ -61,17 +62,7 @@ const getShopImage = () => {
   return `${getApiOrigin()}/storage/${normalized.replace(/^storage\//, '')}`
 }
 
-const getApiOrigin = () => {
-  try {
-    const currentOrigin = window.location.origin
-    if (currentOrigin.includes('5173')) {
-      return import.meta.env.VITE_API_BASE_URL?.replace(/\/api\/?$/, '') || 'http://127.0.0.1:8000'
-    }
-    return currentOrigin
-  } catch {
-    return import.meta.env.VITE_API_BASE_URL?.replace(/\/api\/?$/, '') || 'http://127.0.0.1:8000'
-  }
-}
+const getApiOrigin = () => API_ORIGIN
 
 const resolveVehicleImageUrl = (value) => {
   if (!value || typeof value !== 'string') return value

@@ -348,6 +348,7 @@
 </template>
 
 <script setup>
+import { API_ORIGIN } from '@/services/apiBase'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import api, { vehicleApi, shopApi } from "@/services/api";
@@ -392,7 +393,7 @@ const normalizeAvatarUrl = (url) => {
   if (/^(https?:\/\/|data:|blob:)/i.test(url)) return url;
   const normalized = String(url).replace(/\\/g, "/").replace(/^\/+/, "");
   if (normalized.startsWith("storage/")) return `/${normalized}`;
-  return `/storage/${normalized}`;
+  return `${API_ORIGIN}/storage/${normalized}`;
 };
 
 const handleLogout = async () => {

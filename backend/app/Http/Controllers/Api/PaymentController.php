@@ -153,8 +153,13 @@ class PaymentController extends Controller
         ];
     }
 
-    public function index()
+    public function index(Request $request)
     {
+        // Admin only: everyone else uses /shop-payments or their bookings.
+        if (!$this->isAdmin($request->user())) {
+            return response()->json(['message' => 'Unauthorized.'], 403);
+        }
+
         return response()->json(Payment::paginate(15));
     }
 
@@ -206,6 +211,16 @@ class PaymentController extends Controller
             'payment_status' => 'nullable|string|in:pending,paid,failed',
             'paid_at' => 'nullable|date',
         ]);
+
+        // Only the booking's customer, its shop owner or an admin may record a payment.
+        $user = $request->user();
+        $booking = Booking::with('vehicle')->find($payload['booking_id']);
+        $isCustomer = $booking && (int) $booking->user_id === (int) $user->id;
+        $shopIds = $this->ownedShopIds($user);
+        $isShopOwner = $booking && ($shopIds->contains($booking->shop_id) || $shopIds->contains($booking->vehicle?->shop_id));
+        if (!$this->isAdmin($user) && !$isCustomer && !$isShopOwner) {
+            return response()->json(['message' => 'Unauthorized to pay for this booking.'], 403);
+        }
 
         $existingPayment = Payment::where('booking_id', $payload['booking_id'])->first();
         $payload['transaction_id'] = $this->resolveUniqueTransactionId(

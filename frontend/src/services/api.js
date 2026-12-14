@@ -20,14 +20,9 @@ api.interceptors.request.use((config) => {
   const nextConfig = { ...config };
   const authToken = getStoredToken();
 
-  console.log('API Interceptor: Token from localStorage:', authToken ? 'present' : 'missing');
-
   if (authToken) {
     nextConfig.headers = nextConfig.headers || {};
     nextConfig.headers.Authorization = `Bearer ${authToken}`;
-    console.log('API Interceptor: Authorization header set');
-  } else {
-    console.log('API Interceptor: No token found, skipping Authorization header');
   }
 
   // Add timeout for performance
@@ -42,17 +37,19 @@ nextConfig.timeout = 30000; // 30s
 });
 
 // Add automatic retry for network errors
+// Retry only read requests (GET/HEAD/OPTIONS). Retrying POST/PUT/DELETE can
+// create duplicate bookings or payments when the server already handled the first try.
+// Retries also smooth over Render free-tier cold starts.
 axiosRetry(api, {
-retries: 5,
+  retries: 3,
   retryDelay: axiosRetry.exponentialDelay,
   retryCondition: (error) => {
-    return error.code === 'ECONNABORTED' || 
-           error.message === 'Network Error' || 
+    const method = String(error.config?.method || 'get').toLowerCase();
+    if (!['get', 'head', 'options'].includes(method)) return false;
+    return error.code === 'ECONNABORTED' ||
+           error.message === 'Network Error' ||
            error.response?.status >= 500;
   },
-  onRetry: (retryCount, error) => {
-    console.log(`Retrying API call (${retryCount}/3):`, error.message);
-  }
 });
 
 // Vehicle API calls

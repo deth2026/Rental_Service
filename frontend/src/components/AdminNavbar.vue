@@ -1,4 +1,5 @@
 <script setup>
+import { API_BASE, API_ORIGIN } from '@/services/apiBase'
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import userService from '@/services/userService'
@@ -28,7 +29,7 @@ const normalizeAvatarUrl = (path) => {
   if (/^(https?:\/\/|data:|blob:)/i.test(path)) return path
   const normalized = String(path).replace(/\\/g, '/').replace(/^\/+/, '')
   if (normalized.startsWith('storage/')) return `/${normalized}`
-  return `/storage/${normalized}`
+  return `${API_ORIGIN}/storage/${normalized}`
 }
 
 const avatarUrl = computed(() => {
@@ -63,7 +64,7 @@ const handleLogout = async () => {
   closeProfileMenu()
   try {
     const token = localStorage.getItem('auth_token')
-    await fetch('/api/users/logout', {
+    await fetch(`${API_BASE}/users/logout`, {
       method: 'POST',
       headers: {
         Accept: 'application/json',

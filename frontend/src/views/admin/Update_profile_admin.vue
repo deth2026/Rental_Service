@@ -147,6 +147,7 @@
   </template>
 
 <script setup>
+import { API_BASE, API_ORIGIN } from '@/services/apiBase'
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import '@/css/DashboardAdmin.css'
@@ -182,7 +183,7 @@ const resolveImageUrl = (path) => {
   }
   
   // Otherwise, prepend /storage/ to make it accessible
-  return `/storage/${path}`;
+  return `${API_ORIGIN}/storage/${path}`;
 };
 
 const lastUpdatedLabel = computed(() => {
@@ -211,7 +212,7 @@ const setMessage = (type, text) => {
 const handleLogout = async () => {
   try {
     const token = localStorage.getItem('auth_token');
-    await fetch('/api/users/logout', {
+    await fetch(`${API_BASE}/users/logout`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -234,7 +235,7 @@ const loadProfile = async () => {
     return;
   }
   try {
-    const res = await fetch('/api/auth/me', {
+    const res = await fetch(`${API_BASE}/auth/me`, {
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: 'application/json',
@@ -348,7 +349,7 @@ const submitForm = async () => {
       console.log(`FormData ${key}:`, value);
     }
     
-    const res = await fetch(`/api/users/${userId.value}/update-profile`, {
+    const res = await fetch(`${API_BASE}/users/${userId.value}/update-profile`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -394,7 +395,7 @@ const removePhoto = async () => {
   setMessage('', '');
   try {
     const token = localStorage.getItem('auth_token');
-    const res = await fetch(`/api/users/${userId.value}/avatar`, {
+    const res = await fetch(`${API_BASE}/users/${userId.value}/avatar`, {
       method: 'DELETE',
       headers: {
         Authorization: `Bearer ${token}`,

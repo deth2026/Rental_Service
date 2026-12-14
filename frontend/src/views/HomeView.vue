@@ -279,6 +279,7 @@
 </template>
 
 <script setup>
+import { API_ORIGIN } from '@/services/apiBase'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -308,24 +309,15 @@ const getPublicOrigin = () => {
   return null
 }
 
-const getApiOrigin = () => {
-  try {
-    const base = api.defaults.baseURL
-    const apiOrigin = base.replace(/\/api\/?$/, '')
-    const publicOrigin = getPublicOrigin()
-    return publicOrigin || apiOrigin
-  } catch {
-    const publicOrigin = getPublicOrigin()
-    return publicOrigin || 'http://127.0.0.1:8000'
-  }
-}
+// Images live on the backend, not on the frontend's host.
+const getApiOrigin = () => API_ORIGIN
 
 const resolveImageUrl = (url) => {
   if (!url) return null
   if (/^(https?:\/\/|data:|blob:)/i.test(url)) {
     const publicOrigin = getPublicOrigin()
     if (publicOrigin && /^https?:\/\/127\.0\.0\.1(:[0-9]+)?\//i.test(url)) {
-      return url.replace(/^https?:\/\/[^\/]+/, publicOrigin)
+      return url.replace(/^https?:\/\/[^\/]+/, API_ORIGIN || publicOrigin)
     }
     return url
   }

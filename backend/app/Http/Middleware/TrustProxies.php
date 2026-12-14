@@ -12,7 +12,7 @@ class TrustProxies extends Middleware
      *
      * @var array<int, string>|string|null
      */
-    protected $proxies;
+    protected $proxies = '*'; // Render terminates TLS at its proxy; trust it so URLs are built as https
 
     /**
      * The headers that should be used to detect proxies.

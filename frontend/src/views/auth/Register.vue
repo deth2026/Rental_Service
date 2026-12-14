@@ -278,6 +278,7 @@
 </template>
 
 <script setup>
+import { API_BASE } from '@/services/apiBase'
 import { onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -395,12 +396,12 @@ const handleRegister = async () => {
     };
 
     // Try /api/register first (points to AuthController)
-    let response = await fetch("/api/register", requestInit);
+    let response = await fetch(`${API_BASE}/register`, requestInit);
     console.log("Response status:", response.status);
     
     // If 404, try /api/users/register as fallback
     if (response.status === 404) {
-      response = await fetch("/api/users/register", requestInit);
+      response = await fetch(`${API_BASE}/users/register`, requestInit);
       console.log("Fallback response status:", response.status);
     }
 

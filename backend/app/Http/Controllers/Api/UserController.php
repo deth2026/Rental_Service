@@ -14,91 +14,10 @@ use Illuminate\Validation\ValidationException;
 
 class UserController extends Controller
 {
-    /**
-     * Register a new user
-     */
-    public function register(Request $request)
+    private function canManage(Request $request, User $target): bool
     {
-        $request->validate([
-            'name' => 'required|string|max:255',
-            'email' => 'required|string|email|max:255|unique:users,email',
-            'password' => 'required|string|min:8',
-        ]);
-
-        $user = User::create([
-            'name' => $request->name,
-            'email' => $request->email,
-            'password' => Hash::make($request->password),
-            'role' => 'user',
-            'is_verified' => false,
-        ]);
-
-        $token = $user->createToken('auth-token')->plainTextToken;
-
-        return response()->json([
-            'user' => $user,
-            'token' => $token,
-        ], 201);
-    }
-
-    /**
-     * Login user
-     */
-    public function login(Request $request)
-    {
-        // Debug: log the raw input
-        $allInput = $request->all();
-        error_log("Login input: " . json_encode($allInput));
-        
-        $request->validate([
-            'email' => 'required|string|email',
-            'password' => 'required|string',
-        ]);
-
-        $normalizedEmail = strtolower(trim((string) $request->email));
-        $plainPassword = (string) $request->password;
-        $trimmedPassword = trim($plainPassword);
-        $user = User::whereRaw('LOWER(email) = ?', [$normalizedEmail])->first();
-        
-        error_log("User found: " . ($user ? $user->email : "null"));
-        if ($user) {
-            error_log("Stored password: " . $user->password);
-            error_log("Hash::check result: " . (Hash::check($plainPassword, $user->password) ? "true" : "false"));
-        }
-        
-        $isValidPassword = false;
-
-        if ($user) {
-            if (
-                Hash::check($plainPassword, (string) $user->password) ||
-                Hash::check($trimmedPassword, (string) $user->password) ||
-                password_verify($plainPassword, (string) $user->password) ||
-                password_verify($trimmedPassword, (string) $user->password)
-            ) {
-                $isValidPassword = true;
-            } elseif (
-                hash_equals((string) $user->password, $plainPassword) ||
-                hash_equals((string) $user->password, $trimmedPassword)
-            ) {
-                // Backward compatibility: migrate legacy plain-text passwords to hashed format.
-                $isValidPassword = true;
-                $user->password = Hash::make($trimmedPassword !== '' ? $trimmedPassword : $plainPassword);
-                $user->save();
-            }
-        }
-
-        if (!$user || !$isValidPassword) {
-            throw ValidationException::withMessages([
-                'password' => ['Incorrect password.'],
-            ]);
-        }
-
-        $token = $user->createToken('auth-token')->plainTextToken;
-
-        return response()->json([
-            'user' => $user,
-            'token' => $token,
-        ]);
+        $actor = $request->user();
+        return $actor && ($actor->role === 'admin' || (int) $actor->id === (int) $target->id);
     }
 
     /**
@@ -144,19 +63,31 @@ class UserController extends Controller
 
     public function update(Request $request, User $user)
     {
-        $request->validate([
-            'password' => 'nullable|string|min:8',
+        if (!$this->canManage($request, $user)) {
+            return response()->json(['message' => 'Unauthorized to update this user.'], 403);
+        }
+
+        $isAdmin = $request->user()->role === 'admin';
+
+        $data = $request->validate([
+            'name'        => 'sometimes|required|string|max:255',
+            'phone'       => 'nullable|string|max:30',
+            'job_title'   => 'nullable|string|max:255',
+            'bio'         => 'nullable|string|max:1000',
+            'password'    => 'nullable|string|min:8',
+            'role'        => $isAdmin ? 'sometimes|nullable|string|in:customer,admin,shop_owner,shop_staff' : 'sometimes|nullable|string|max:50',
+            'is_verified' => 'sometimes|boolean',
         ]);
 
-        $data = $request->all();
-
-        // Don't allow email change to avoid duplicate errors
-        unset($data['email']);
+        // Only admins may change roles or verification; users cannot promote themselves.
+        if (!$isAdmin) {
+            unset($data['role'], $data['is_verified']);
+        } elseif (array_key_exists('role', $data) && $data['role'] === null) {
+            unset($data['role']);
+        }
 
         if (isset($data['password']) && $data['password'] !== '') {
-            // Store the plain password before hashing
-            $plainPassword = $data['password'];
-            $data['password'] = Hash::make($plainPassword);
+            $data['password'] = Hash::make($data['password']);
         } else {
             unset($data['password']);
         }
@@ -181,6 +112,10 @@ class UserController extends Controller
 
     public function uploadAvatar(Request $request, User $user)
     {
+        if (!$this->canManage($request, $user)) {
+            return response()->json(['message' => 'Unauthorized to change this avatar.'], 403);
+        }
+
         $validated = $request->validate([
             'avatar' => ['required', 'image', 'mimes:jpg,jpeg,png,webp,gif', 'max:5120'],
         ]);
@@ -205,6 +140,10 @@ class UserController extends Controller
 
     public function removeAvatar(Request $request, User $user)
     {
+        if (!$this->canManage($request, $user)) {
+            return response()->json(['message' => 'Unauthorized to change this avatar.'], 403);
+        }
+
         if ($user->img_url) {
             $oldPath = preg_replace('/^storage\//', '', $user->img_url);
             if ($oldPath) {
@@ -249,18 +188,11 @@ class UserController extends Controller
         $validated = $request->validate($validationRules);
 
         // Handle file upload - store in profile_picture column
-        error_log('hasFile profile_picture: ' . ($request->hasFile('profile_picture') ? 'true' : 'false'));
         
         if ($request->hasFile('profile_picture')) {
             try {
                 // Validate the file manually to get better error messages
                 $file = $request->file('profile_picture');
-                error_log('File info: ' . json_encode([
-                    'name' => $file->getClientOriginalName(),
-                    'isValid' => $file->isValid(),
-                    'error' => $file->getError(),
-                    'size' => $file->getSize()
-                ]));
                 
                 if (!$file->isValid()) {
                     throw new \Exception('Uploaded file is not valid');
@@ -271,16 +203,11 @@ class UserController extends Controller
                     Storage::disk('public')->delete($user->profile_picture);
                 }
                 $path = $file->store('profile_pictures', 'public');
-                error_log('Stored path: ' . $path);
                 $validated['profile_picture'] = $path;
-                error_log('Validated profile_picture: ' . ($validated['profile_picture'] ?? 'NOT SET'));
             } catch (\Exception $e) {
                 \Log::error('Profile picture upload error: ' . $e->getMessage());
                 throw new \Exception('Failed to upload profile picture: ' . $e->getMessage());
             }
-        } else {
-            error_log('No file uploaded - checking request all');
-            error_log('Request all: ' . json_encode($request->all()));
         }
 
         $user->update($validated);

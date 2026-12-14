@@ -1,3 +1,4 @@
+import { API_BASE } from './apiBase'
 const USERS_KEY = 'rental_users'
 const CURRENT_USER_KEY = 'rental_current_user'
 const BOOKINGS_KEY = 'rental_bookings'
@@ -257,7 +258,7 @@ export const shopService = {
     }
 
     try {
-      const response = await fetch('/api/shops', {
+      const response = await fetch(`${API_BASE}/shops`, {
         method: 'GET',
         headers,
       })

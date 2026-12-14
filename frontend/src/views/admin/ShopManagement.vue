@@ -1,4 +1,5 @@
 <script setup>
+import { API_ORIGIN } from '@/services/apiBase'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAdminStore } from '../../stores/adminStore.js'
@@ -190,7 +191,7 @@ const resolveShopImageUrl = (value) => {
   if (/^(https?:\/\/|data:|blob:)/i.test(image)) return image
   const normalized = image.replace(/\\/g, '/').replace(/^\/+/, '')
   if (normalized.startsWith('storage/')) return `/${normalized}`
-  return `/storage/${normalized.replace(/^storage\//, '')}`
+  return `${API_ORIGIN}/storage/${normalized.replace(/^storage\//, '')}`
 }
 
 const shopImage = (shop) => {

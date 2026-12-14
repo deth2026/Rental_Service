@@ -1,4 +1,5 @@
 <script setup>
+import { API_BASE } from '@/services/apiBase'
 import { computed, ref, reactive, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { vehicleService, userService } from '../../services/database.js'
@@ -109,7 +110,7 @@ const fetchBookings = async () => {
     const headers = { Accept: 'application/json' }
     if (token) headers.Authorization = `Bearer ${token}`
     
-    const response = await fetch('/api/my-bookings', { headers })
+    const response = await fetch(`${API_BASE}/my-bookings`, { headers })
     if (!response.ok) {
       throw new Error('Failed to fetch bookings')
     }
@@ -361,7 +362,7 @@ const fetchVehicleFromApi = async (id) => {
   const headers = { Accept: 'application/json' }
   if (token) headers.Authorization = `Bearer ${token}`
 
-  const response = await fetch(`/api/vehicles/${id}`, { headers })
+  const response = await fetch(`${API_BASE}/vehicles/${id}`, { headers })
   if (!response.ok) {
     throw new Error('Failed to load vehicle from API')
   }
@@ -407,7 +408,7 @@ const confirmCancelBooking = async () => {
     }
     if (token) headers.Authorization = `Bearer ${token}`
 
-    const response = await fetch(`/api/bookings/${booking.id}`, {
+    const response = await fetch(`${API_BASE}/bookings/${booking.id}`, {
       method: 'PUT',
       headers,
       body: JSON.stringify({ status: 'cancelled' })
@@ -607,7 +608,7 @@ const submitRating = async () => {
   overlayError.value = ''
 
   try {
-    const response = await fetch(`/api/bookings/${booking.id}/rating`, {
+    const response = await fetch(`${API_BASE}/bookings/${booking.id}/rating`, {
       method: 'POST',
       headers: getAuthHeaders(),
       body: JSON.stringify({

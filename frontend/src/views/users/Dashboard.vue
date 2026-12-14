@@ -1,4 +1,5 @@
 <script setup>
+import { API_ORIGIN } from '@/services/apiBase'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -422,12 +423,7 @@ const normalizeVehicle = (vehicle) => {
   }
 }
 
-const getApiOrigin = () => {
-  try {
-    const origin = window.location.origin
-    return origin.includes('5173') || origin.includes('3000') ? 'http://127.0.0.1:8000' : origin
-  } catch { return 'http://127.0.0.1:8000' }
-}
+const getApiOrigin = () => API_ORIGIN
 
 const resolveImageUrl = (value) => {
   if (!value || typeof value !== 'string') return ''

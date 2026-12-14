@@ -1,4 +1,5 @@
 <script setup>
+import { API_BASE } from '@/services/apiBase'
 import { computed, ref, onMounted, watch } from 'vue'
 import { useToast } from '@/composables/useToast'
 import '../../css/Booking.css'
@@ -74,7 +75,7 @@ const fetchUserShop = async () => {
     if (token) headers.Authorization = `Bearer ${token}`
     
     // Fetch current user to get their shop
-    const response = await fetch('/api/auth/me', { headers })
+    const response = await fetch(`${API_BASE}/auth/me`, { headers })
     if (response.ok) {
       const userData = await response.json()
       // Check if user has a shop_id property or get from shops
@@ -94,7 +95,7 @@ const getUserShop = async () => {
     const headers = { Accept: 'application/json' }
     if (token) headers.Authorization = `Bearer ${token}`
     
-    const response = await fetch('/api/shops', { headers })
+    const response = await fetch(`${API_BASE}/shops`, { headers })
     if (!response.ok) return null
     
     const data = await response.json()
@@ -126,7 +127,7 @@ const fetchShopBookings = async () => {
     
     // Use the dedicated shop bookings endpoint
     console.log('Fetching from /api/shop-bookings...')
-    const response = await fetch('/api/shop-bookings', { headers })
+    const response = await fetch(`${API_BASE}/shop-bookings`, { headers })
     console.log('Response status:', response.status)
     
     if (!response.ok) {
@@ -203,7 +204,7 @@ const updateBookingStatus = async (bookingId, newStatus, extra = {}) => {
     
     const body = { status: newStatus, ...extra }
 
-    const response = await fetch(`/api/bookings/${bookingId}`, {
+    const response = await fetch(`${API_BASE}/bookings/${bookingId}`, {
       method: 'PUT',
       headers,
       body: JSON.stringify(body)
@@ -332,7 +333,7 @@ const confirmCancelBooking = async () => {
     }
     if (token) headers.Authorization = `Bearer ${token}`
 
-    const response = await fetch(`/api/bookings/${booking.id}`, {
+    const response = await fetch(`${API_BASE}/bookings/${booking.id}`, {
       method: 'PUT',
       headers,
       body: JSON.stringify({ status: 'cancelled' })

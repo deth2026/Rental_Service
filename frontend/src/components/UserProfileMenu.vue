@@ -1,4 +1,5 @@
 <script setup>
+import { API_ORIGIN } from '@/services/apiBase'
 import { computed, ref, onMounted, onBeforeUnmount, useAttrs } from 'vue'
 import { useRouter } from 'vue-router'
 import { userService } from '@/services/database.js'
@@ -45,7 +46,7 @@ const normalizeAvatarUrl = (url) => {
   if (/^(https?:\/\/|data:|blob:)/i.test(url)) return url
   const normalized = String(url).replace(/\\/g, '/').replace(/^\/+/, '')
   if (normalized.startsWith('storage/')) return `/${normalized}`
-  return `/storage/${normalized}`
+  return `${API_ORIGIN}/storage/${normalized}`
 }
 
 const userAvatarUrl = computed(() => {
