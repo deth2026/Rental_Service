@@ -86,9 +86,10 @@ export const useAdminStore = defineStore('admin', () => {
       // Parallel fetch for speed using api instance
       const [usersRes, shopsRes, vehiclesRes, bookingsRes, paymentsRes] = await Promise.allSettled([
         api.get('/users'),
-        api.get('/shops'),
-        api.get('/vehicles'),
-        api.get('/bookings'),
+        // Admin totals need every record, not just the first page.
+        api.get('/shops', { params: { per_page: 500 } }),
+        api.get('/vehicles', { params: { per_page: 500 } }),
+        api.get('/bookings', { params: { per_page: 500 } }),
         api.get('/payments')
       ])
 

@@ -26,7 +26,7 @@ class ShopController extends Controller
             });
         }
         
-        $shops = $shops->orderByDesc('id')->paginate(25);
+        $shops = $shops->orderByDesc('id')->paginate(min(max((int) $request->query('per_page', 25), 1), 500));
 
         // Manually add img_url_full to ensure it's included
         $shopsWithImages = $shops->map(function ($shop) use ($request) {

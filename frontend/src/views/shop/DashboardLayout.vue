@@ -17,7 +17,7 @@ import { useNotifications } from "@/composables/useNotifications";
 import ToastStack from "@/components/ToastStack.vue";
 import LanguageSwitcher from "@/components/LanguageSwitcher.vue";
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 // Toast notifications
 const router = useRouter();
@@ -819,16 +819,49 @@ const loadDashboardData = async (skipLoading = false) => {
   }
 };
 
-const histories = ref([
-  { id: 1, action: "New booking received for Toyota Camry", time: "2 min ago" },
-  { id: 2, action: "Payment of $45 received from Sokha", time: "15 min ago" },
-  {
-    id: 3,
-    action: "Vehicle Honda Wave marked as Available",
-    time: "1 hour ago",
-  },
-  { id: 4, action: "New review: 5 stars from Dara", time: "3 hours ago" },
-]);
+// Recent activity built from real shop data (bookings, status changes, reviews, payments).
+const formatTimeAgo = (value) => {
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) return "";
+  const lang = String(locale.value || "en").startsWith("kh") ? "km" : locale.value;
+  const rtf = new Intl.RelativeTimeFormat(lang, { numeric: "auto" });
+  const seconds = Math.round((date.getTime() - Date.now()) / 1000);
+  const units = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]];
+  for (const [unit, size] of units) {
+    if (Math.abs(seconds) >= size) return rtf.format(Math.round(seconds / size), unit);
+  }
+  return rtf.format(0, "minute");
+};
+
+const histories = computed(() => {
+  const events = [];
+  for (const booking of bookings.value || []) {
+    const vehicle = booking.vehicle_name || booking.vehicle?.name || "";
+    const customer = booking.customer_name || "";
+    if (booking.created_at) {
+      events.push({ key: `b-${booking.id}`, at: booking.created_at, action: t("activityNewBooking", { vehicle, customer }) });
+    }
+    for (const log of booking.status_logs || []) {
+      events.push({ key: `s-${log.id}`, at: log.changed_at, action: t("activityBookingStatus", { code: booking.booking_code || `#${booking.id}`, status: log.status }) });
+    }
+    if (booking.rating?.created_at) {
+      events.push({ key: `r-${booking.id}`, at: booking.rating.created_at, action: t("activityNewReview", { stars: booking.rating.rating, customer }) });
+    }
+  }
+  for (const payment of shopPayments.value || []) {
+    if (String(payment.payment_status || "").toLowerCase() !== "paid") continue;
+    events.push({
+      key: `p-${payment.id}`,
+      at: payment.paid_at || payment.created_at,
+      action: t("activityPaymentReceived", { amount: `\$${Number(payment.amount || 0).toFixed(2)}`, customer: payment.booking?.user?.name || "" }),
+    });
+  }
+  return events
+    .filter((event) => event.at && !Number.isNaN(new Date(event.at).getTime()))
+    .sort((x, y) => new Date(y.at) - new Date(x.at))
+    .slice(0, 6)
+    .map((event) => ({ id: event.key, action: event.action, time: formatTimeAgo(event.at) }));
+});
 
 const form = reactive({
   name: "",

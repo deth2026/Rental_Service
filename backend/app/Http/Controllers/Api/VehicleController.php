@@ -202,7 +202,7 @@ class VehicleController extends Controller
             $query = $this->ratingAwareVehicleQuery();
         }
 
-        return VehicleResource::collection($query->paginate(15));
+        return VehicleResource::collection($query->paginate(min(max((int) $request->query('per_page', 15), 1), 500)));
     }
 
     public function store(Request $request)

@@ -292,7 +292,7 @@ class BookingController extends Controller
             }
         }
 
-        return response()->json($query->paginate(15));
+        return response()->json($query->paginate(min(max((int) $request->query('per_page', 15), 1), 500)));
     }
 
     public function customerBookings()
@@ -405,7 +405,7 @@ class BookingController extends Controller
             
             // Get bookings for these shops with related data
               $bookings = Booking::whereIn('shop_id', $shops)
-                  ->with(['vehicle.shop', 'user', 'bookingStatusLogs', 'payment'])
+                  ->with(['vehicle.shop', 'user', 'bookingStatusLogs', 'payment', 'rating'])
                   ->orderBy('created_at', 'desc')
                   ->get();
             
@@ -489,6 +489,12 @@ class BookingController extends Controller
                     'customer_name' => $customer ? $customer->name : 'N/A',
                     'customer_email' => $customer ? $customer->email : 'N/A',
                     'customer_phone' => $customer ? $customer->phone : 'N/A',
+                    'created_at' => $booking->created_at,
+                    'rating' => $booking->rating ? [
+                        'rating' => $booking->rating->rating,
+                        'comment' => $booking->rating->comment,
+                        'created_at' => $booking->rating->created_at,
+                    ] : null,
                 ];
             });
             

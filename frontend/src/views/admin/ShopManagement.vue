@@ -152,9 +152,12 @@ const fleetCountByShop = computed(() => {
   return map
 })
 
+// Same rule as the admin dashboard: only paid/confirmed/completed bookings count as revenue.
+const REVENUE_STATUSES = ['paid', 'completed', 'confirmed']
 const revenueByShop = computed(() => {
   const map = new Map()
   admin.state.bookings.forEach((booking) => {
+    if (!REVENUE_STATUSES.includes(String(booking?.status || '').toLowerCase())) return
     const amount = Number(
       booking?.total_amount ??
       booking?.total_price ??

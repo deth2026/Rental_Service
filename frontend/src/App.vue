@@ -14,6 +14,13 @@ const locationGranted = ref(false)
 const requestingLocation = ref(false)
 const locationError = ref('')
 
+// Remember "Cancel" for the rest of the browser session so the prompt
+// doesn't reappear on every page load. Page buttons can still open it.
+const PROMPT_DISMISSED_KEY = 'location_prompt_dismissed'
+const wasPromptDismissed = () => {
+  try { return sessionStorage.getItem(PROMPT_DISMISSED_KEY) === '1' } catch { return false }
+}
+
 const syncLocationFromStorage = () => {
   locationGranted.value = hasLocationAccess()
 }
@@ -45,7 +52,7 @@ onMounted(() => {
 
   setTimeout(() => {
     showSplash.value = false
-    if (!locationGranted.value) {
+    if (!locationGranted.value && !wasPromptDismissed()) {
       setTimeout(() => openLocationPrompt(), 300)
     }
   }, 2500)
@@ -103,6 +110,7 @@ const handleAllowLocation = () => {
 
 const handleCloseLocation = () => {
   showLocationPrompt.value = false
+  try { sessionStorage.setItem(PROMPT_DISMISSED_KEY, '1') } catch { /* storage unavailable */ }
 }
 
 const openLocationPrompt = () => {

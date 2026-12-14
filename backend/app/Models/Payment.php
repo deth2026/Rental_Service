@@ -27,6 +27,21 @@ class Payment extends Model
         'paid_at' => 'datetime'
     ];
 
+    protected static function booted(): void
+    {
+        // Timestamps are off, so created_at used MySQL's CURRENT_TIMESTAMP, which is in
+        // the DB server's local time while the app reads it as UTC. Set both in app time.
+        static::creating(function (Payment $payment) {
+            $payment->created_at ??= now();
+        });
+
+        static::saving(function (Payment $payment) {
+            if (strtolower((string) $payment->payment_status) === 'paid' && !$payment->paid_at) {
+                $payment->paid_at = now();
+            }
+        });
+    }
+
     public function booking(): BelongsTo
     {
         return $this->belongsTo(Booking::class);
