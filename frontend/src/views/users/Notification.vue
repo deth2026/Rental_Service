@@ -1,12 +1,7 @@
 <template>
-  <MobileCustomerLayout :show-back="false" :show-fab="false">
+  <MobileCustomerLayout :title="$t('notifications')" :show-back="false" :show-fab="false">
     <div class="notification-screen">
-      <UserNavbar
-        :nav-items="navItems"
-        :show-back="false"
-        :show-fallback-message="false"
-        @logout-request="handleLogout"
-      />
+      <UserNavbar :show-fallback-message="false" />
 
     <main class="notification-screen__body">
       <section class="notification-shell">
@@ -16,7 +11,17 @@
             <h1>{{ $t('notificationCenter') }}</h1>
           </div>
           <div class="notification-shell__meta">
-            <span>{{ unreadCount }} unread</span>
+            <span>{{ $t('unreadCount', { count: unreadCount }) }}</span>
+            <button
+              v-if="hasUnread"
+              type="button"
+              class="mark-all-btn"
+              :disabled="markingAll"
+              @click="handleMarkAllAsRead"
+            >
+              <i class="fa-solid fa-check-double" aria-hidden="true"></i>
+              {{ markingAll ? $t('saving') : $t('markAllAsRead') }}
+            </button>
           </div>
         </header>
 
@@ -26,25 +31,40 @@
             :key="option.value"
             :class="['filter-pill', { active: activeFilter === option.value }]"
             type="button"
+            :aria-pressed="activeFilter === option.value"
             @click="activeFilter = option.value"
           >
-            {{ option.label }}
+            {{ $t(option.labelKey) }}
           </button>
         </div>
 
     <div class="notification-list">
           <div v-if="isLoading" class="notification-list__state">{{ $t('loadingNotifications') }}</div>
-          <div v-else-if="error" class="notification-list__state notification-list__state--error">
-            {{ error }}
+          <div v-else-if="error" class="notification-list__state notification-list__state--error" role="alert">
+            <span>{{ $t('loadNotificationsFailed') }}</span>
+            <button type="button" class="link-btn" @click="loadNotifications()">{{ $t('retry') }}</button>
           </div>
           <template v-else>
             <article
               v-for="item in displayedNotifications"
               :key="item.id"
               :class="['notification-row', { unread: item.status === 'unread' }]"
+              role="button"
+              tabindex="0"
               @click="handleNotificationClick(item)"
+              @keydown.enter.self.prevent="handleNotificationClick(item)"
+              @keydown.space.self.prevent="handleNotificationClick(item)"
             >
-              <img :src="item.user.avatar" :alt="item.user.name" class="notification-row__avatar" />
+              <img
+                v-if="item.user?.avatar && !brokenAvatars[item.id]"
+                :src="item.user.avatar"
+                alt=""
+                class="notification-row__avatar"
+                @error="brokenAvatars[item.id] = true"
+              />
+              <span v-else class="notification-row__avatar notification-row__avatar--icon" aria-hidden="true">
+                <i class="fa-solid fa-bell"></i>
+              </span>
               <div class="notification-row__content">
                 <div class="notification-row__heading">
                   <p class="notification-row__title">
@@ -56,7 +76,7 @@
                 <div class="notification-row__footer">
                   <span>{{ formatRelativeTime(item.timestamp) }}</span>
                 <button class="link-btn" type="button" @click.stop="toggleReadStatus(item.id)">
-                    {{ item.status === 'unread' ? 'Mark as read' : 'Mark as unread' }}
+                    {{ item.status === 'unread' ? $t('markAsRead') : $t('markAsUnread') }}
                   </button>
                 </div>
               </div>
@@ -65,7 +85,7 @@
             <p v-if="!filteredNotifications.length" class="notification-list__empty">{{ $t('nothingNewHereYetStartABookingOrSendAMessageToSeeUpdates') }}</p>
             <div v-if="canToggleView" class="notification-list__actions">
               <button type="button" class="link-btn" @click="toggleNotificationView">
-                {{ showAllNotifications ? 'See less' : 'See more' }}
+                {{ showAllNotifications ? $t('showLess') : $t('seeMore') }}
               </button>
             </div>
           </template>
@@ -97,7 +117,7 @@
         <span>{{ formatFullDate(detailNotificationInfo.timestamp) }}</span>
         <span>{{ detailNotificationInfo.categoryLabel }}</span>
       </div>
-      <p class="notification-detail-dialog__body">{{ detailNotificationInfo.body || 'No additional details provided.' }}</p>
+      <p class="notification-detail-dialog__body">{{ detailNotificationInfo.body || $t('noAdditionalDetails') }}</p>
     </div>
   </div>
 
@@ -107,9 +127,10 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { userService } from '@/services/database.js'
+import { useI18n } from 'vue-i18n'
+import { useToast } from '@/composables/useToast'
 import UserNavbar from '@/components/UserNavbar.vue'
 import MobileCustomerLayout from '@/components/MobileCustomerLayout.vue'
 import CommonFooter from '@/components/CommonFooter.vue'
@@ -118,21 +139,13 @@ import { navigateFromNotification } from '@/utils/notificationNavigation'
 import '@/css/customer-responsive.css'
 
 const router = useRouter()
-
-const navItems = [
-  { label: 'Home', route: '/view_shop' },
-  { label: 'My Bookings', route: '/my-bookings' },
-  { label: 'Profile', route: '/user/profile' }
-]
-
-const handleLogout = async () => {
-  await userService.logout()
-  router.push('/login')
-}
+const { t, locale } = useI18n()
+const toast = useToast()
+const brokenAvatars = reactive({})
 
 const filterOptions = [
-  { label: 'All', value: 'all' },
-  { label: 'Unread', value: 'unread' }
+  { labelKey: 'categoryAll', value: 'all' },
+  { labelKey: 'filterUnread', value: 'unread' }
 ]
 
 const activeFilter = ref('all')
@@ -147,6 +160,20 @@ const {
 } = useNotifications()
 
 const hasUnread = computed(() => unreadCount.value > 0)
+
+const markingAll = ref(false)
+const handleMarkAllAsRead = async () => {
+  if (markingAll.value) return
+  markingAll.value = true
+  try {
+    await markAllAsRead()
+    toast.success(t('allNotificationsRead'))
+  } catch {
+    toast.error(t('markAllReadFailed'))
+  } finally {
+    markingAll.value = false
+  }
+}
 
 onMounted(() => {
   loadNotifications()
@@ -168,11 +195,11 @@ const detailNotificationInfo = computed(() => {
   }
 
   return {
-    subject: item.detailSubject || item.action || 'Notification',
-    subtitle: `From ${item.user?.name || 'a user'}`,
+    subject: item.detailSubject || item.action || t('notifications'),
+    subtitle: item.user?.name ? t('fromName', { name: item.user.name }) : '',
     body: item.detailBody || item.message || '',
     timestamp: item.timestamp,
-    categoryLabel: item.type || 'general'
+    categoryLabel: item.type || ''
   }
 })
 
@@ -181,8 +208,8 @@ const handleNotificationClick = async (item) => {
   if (item.status === 'unread') {
     try {
       await toggleReadStatus(item.id)
-    } catch (e) {
-      console.error('Failed to mark notification as read', e)
+    } catch {
+      // Not critical; the item stays unread.
     }
   }
 
@@ -237,19 +264,19 @@ const formatRelativeTime = (timestamp) => {
   const target = new Date(timestamp).getTime()
   const diffMs = now - target
   const minutes = Math.floor(diffMs / 60000)
-  if (minutes < 1) return 'Just now'
-  if (minutes < 60) return `${minutes}m ago`
+  if (minutes < 1) return t('justNow')
+  if (minutes < 60) return t('minutesAgo', { n: minutes })
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
+  if (hours < 24) return t('hoursAgo', { n: hours })
   const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d ago`
-  return new Date(timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  if (days < 7) return t('daysAgo', { n: days })
+  return new Date(timestamp).toLocaleDateString(locale.value === 'kh' ? 'km-KH' : 'en-US', { month: 'short', day: 'numeric' })
 }
 
 const formatFullDate = (timestamp) => {
   if (!timestamp) return ''
   const value = new Date(timestamp)
-  return value.toLocaleString('en-US', {
+  return value.toLocaleString(locale.value === 'kh' ? 'km-KH' : 'en-US', {
     dateStyle: 'medium',
     timeStyle: 'short'
   })
@@ -400,7 +427,7 @@ const formatFullDate = (timestamp) => {
   margin: 0;
   font-size: 0.88rem;
   font-weight: 600;
-  color: #111827;
+  color: #0f172a;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
@@ -482,7 +509,7 @@ const formatFullDate = (timestamp) => {
 .notification-detail-dialog__subtitle {
   margin: 0.25rem 0 0;
   font-size: 0.8rem;
-  color: #6b7280;
+  color: #64748b;
 }
 
 .notification-detail-dialog__meta {
@@ -495,7 +522,7 @@ const formatFullDate = (timestamp) => {
 .notification-detail-dialog__body {
   margin: 0;
   line-height: 1.5;
-  color: #111827;
+  color: #0f172a;
   white-space: pre-wrap;
   font-size: 0.88rem;
 }
@@ -503,7 +530,7 @@ const formatFullDate = (timestamp) => {
 .notification-detail-dialog__close {
   border: none;
   background: transparent;
-  color: #6b7280;
+  color: #64748b;
   font-size: 1rem;
   padding: 0;
   cursor: pointer;
@@ -513,11 +540,11 @@ const formatFullDate = (timestamp) => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: rgba(99, 102, 241, 0.5);
+  background: transparent;
 }
 
 .notification-row__dot.unread {
-  background: #a855f7;
+  background: #2563eb;
 }
 
 .notification-list__empty {
@@ -564,6 +591,10 @@ const formatFullDate = (timestamp) => {
 .notification-shell__meta {
   font-size: 0.8rem;
   color: #94a3b8;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 @media (max-width: 860px) {
@@ -601,5 +632,42 @@ const formatFullDate = (timestamp) => {
   .notification-row__dot {
     display: none;
   }
+}
+.mark-all-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 10px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #2563eb;
+  background: #ffffff;
+  color: #2563eb;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.mark-all-btn:hover:not(:disabled) {
+  background: #eff6ff;
+}
+
+.mark-all-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.notification-row__avatar--icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.notification-row:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
 }
 </style>

@@ -1,9 +1,19 @@
 <script setup>
+// Neutral placeholder for vehicles without a photo (or whose photo fails to load).
+const VEHICLE_PLACEHOLDER =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 110"><rect width="160" height="110" fill="#f1f5f9"/><path d="M48 68h64l-8-18a6 6 0 0 0-5.5-4h-37a6 6 0 0 0-5.5 4z" fill="#cbd5e1"/><circle cx="60" cy="72" r="7" fill="#94a3b8"/><circle cx="100" cy="72" r="7" fill="#94a3b8"/></svg>')
+const useVehiclePlaceholder = (event) => {
+  if (event?.target && event.target.src !== VEHICLE_PLACEHOLDER) event.target.src = VEHICLE_PLACEHOLDER
+}
 import { API_BASE } from '@/services/apiBase'
 import { computed, ref, onMounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useToast } from '@/composables/useToast'
 import '../../css/Booking.css'
 
+const emit = defineEmits(['changed'])
+const { t } = useI18n()
 const toast = useToast()
 
 const activeTab = ref('all')
@@ -13,23 +23,14 @@ const bookings = ref([])
 const loading = ref(true)
 const error = ref(null)
 const processing = ref(false)
+// One confirmation dialog for every status change: accept / reject / complete / cancel
 const confirmationModal = ref({
   visible: false,
   booking: null,
   action: ''
 })
-const completionModal = ref({
-  visible: false,
-  booking: null
-})
 const showDetailModal = ref(false)
 const selectedBookingDetail = ref(null)
-const cancelModal = ref({
-  visible: false,
-  booking: null
-})
-const cancelLoading = ref(false)
-const cancelError = ref('')
 
 const buildVehicleName = (booking) => {
   const explicitName = booking?.vehicle_name ? String(booking.vehicle_name).trim() : ''
@@ -65,174 +66,119 @@ const buildVehicleImageUrl = (booking) => {
 
 const getStoredToken = () => localStorage.getItem('auth_token') || localStorage.getItem('token') || ''
 
-// Get user's shop info from localStorage or fetch
-const userShopId = ref(null)
-
-const fetchUserShop = async () => {
-  try {
-    const token = getStoredToken()
-    const headers = { Accept: 'application/json' }
-    if (token) headers.Authorization = `Bearer ${token}`
-    
-    // Fetch current user to get their shop
-    const response = await fetch(`${API_BASE}/auth/me`, { headers })
-    if (response.ok) {
-      const userData = await response.json()
-      // Check if user has a shop_id property or get from shops
-      if (userData.shop_id) {
-        userShopId.value = userData.shop_id
-      }
-    }
-  } catch (e) {
-    console.error('Error fetching user shop:', e)
-  }
+// Local YYYY-MM-DD (no UTC shift) of start_date + N days
+const addDaysKey = (dateStr, days) => {
+  if (!dateStr) return null
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number)
+  if (!y || !m || !d) return null
+  const date = new Date(y, m - 1, d + Number(days || 0))
+  const mm = String(date.getMonth() + 1).padStart(2, '0')
+  const dd = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${mm}-${dd}`
 }
 
-// Get user's shop to filter bookings
-const getUserShop = async () => {
-  try {
-    const token = getStoredToken()
-    const headers = { Accept: 'application/json' }
-    if (token) headers.Authorization = `Bearer ${token}`
-    
-    const response = await fetch(`${API_BASE}/shops`, { headers })
-    if (!response.ok) return null
-    
-    const data = await response.json()
-    const allShops = Array.isArray(data) ? data : (data.data || [])
-    
-    // Get current user
-    const userStr = localStorage.getItem('user')
-    const user = userStr ? JSON.parse(userStr) : null
-    if (!user?.id) return null
-    
-    // Find shops owned by current user
-    const userShops = allShops.filter((s) => Number(s.owner_id) === Number(user.id))
-    return userShops.length > 0 ? userShops[0] : null
-  } catch (e) {
-    console.error('Error fetching user shop:', e)
-    return null
-  }
-}
-
-const fetchShopBookings = async () => {
-  loading.value = true
+const fetchShopBookings = async ({ silent = false } = {}) => {
+  if (!silent) loading.value = true
   error.value = null
   try {
     const token = getStoredToken()
-    console.log('Token available:', !!token)
-    
     const headers = { Accept: 'application/json' }
     if (token) headers.Authorization = `Bearer ${token}`
-    
-    // Use the dedicated shop bookings endpoint
-    console.log('Fetching from /api/shop-bookings...')
+
     const response = await fetch(`${API_BASE}/shop-bookings`, { headers })
-    console.log('Response status:', response.status)
-    
+
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}))
       const errorMsg = errorData.message || errorData.error || `HTTP error! status: ${response.status}`
       throw new Error(errorMsg)
     }
-    
+
     const data = await response.json()
-    console.log('Shop bookings raw data:', data)
-    
-    // Get bookings from data.data (pagination) or directly
     const allBookings = Array.isArray(data) ? data : (data.data || [])
 
-    // Format the bookings data for display
     bookings.value = allBookings.map((booking) => {
-      // Get vehicle image - try different fields
-      const vehicleImage = buildVehicleImageUrl(booking)
-      console.log('Vehicle image for booking', booking.id, ':', vehicleImage)
-      
-      // Get payment information
       const payment = booking.payment || {}
-
-      // Get vehicle data from multiple sources
       const vehicleData = booking.vehicle_details || booking.vehicle || null
+      const totalDays = Math.max(1, Number(booking.total_days) || 1)
 
       return {
         id: booking.id,
         vehicle_id: booking.vehicle_id,
         vehicle_name: buildVehicleName(booking),
-        booking_code: booking.booking_code || 'BK-' + (booking.created_at ? new Date(booking.created_at).toISOString().slice(0,10).replace(/-/g,'') : '') + '-' + String(booking.id).padStart(4, '0'),
+        booking_code: booking.booking_code || `#${booking.id}`,
         shop_name: booking.shop?.name || booking.shop_name || 'N/A',
         shop_image: booking.shop?.img_url_full || booking.shop?.img_url || booking.shop_image || '',
         start_date: booking.start_date,
-        end_date: booking.start_date ? new Date(new Date(booking.start_date).getTime() + (booking.total_days - 1) * 24 * 60 * 60 * 1000).toISOString().slice(0, 10) : null,
+        // Return date = pick-up date + total_days (same rule as the backend)
+        end_date: booking.end_date || addDaysKey(booking.start_date, totalDays),
         total_price: booking.total_price,
         status: booking.status,
-        image: vehicleImage,
-        total_days: booking.total_days,
+        image: buildVehicleImageUrl(booking),
+        total_days: totalDays,
         daily_rate: booking.daily_rate,
+        created_at: booking.created_at || null,
         customer_name: booking.customer_name || booking.user?.name || 'N/A',
         customer_email: booking.customer_email || booking.user?.email || 'N/A',
         customer_phone: booking.customer_phone || booking.user?.phone || 'N/A',
         vehicle_details: vehicleData,
         shop_details: booking.shop || null,
         user_details: booking.user || null,
-        // Payment information
         payment_status: payment.status || payment.payment_status || booking.payment_status || 'pending',
         payment_method: payment.method || payment.payment_method || payment.payment_type || 'N/A',
         paid_at: payment.paid_at || payment.payment_date || null,
         transaction_id: payment.transaction_id || payment.payment_id || null,
       }
     })
-    
-    console.log('Formatted bookings:', bookings.value)
   } catch (e) {
-    error.value = e.message || 'Unable to load bookings'
+    error.value = e.message || t('unableToLoadBookings')
     console.error('Error fetching shop bookings:', e)
   } finally {
     loading.value = false
   }
 }
 
+// Returns '' on success, otherwise the error message (the list is left untouched)
 const updateBookingStatus = async (bookingId, newStatus, extra = {}) => {
   processing.value = true
-  error.value = null
   try {
     const token = getStoredToken()
-    const headers = { 
+    const headers = {
       'Content-Type': 'application/json',
       'Accept': 'application/json'
     }
     if (token) headers.Authorization = `Bearer ${token}`
-    
-    const body = { status: newStatus, ...extra }
 
     const response = await fetch(`${API_BASE}/bookings/${bookingId}`, {
       method: 'PUT',
       headers,
-      body: JSON.stringify(body)
+      body: JSON.stringify({ status: newStatus, ...extra })
     })
-    
+
     if (!response.ok) {
       const data = await response.json().catch(() => ({}))
-      const errorMsg = data.message || data.error || `Failed to update booking (${response.status})`
-      throw new Error(errorMsg)
+      return data.message || data.error || t('failedToUpdateBooking')
     }
-    
-    // Refresh bookings after update
-    await fetchShopBookings()
-    return true
+
+    await fetchShopBookings({ silent: true })
+    emit('changed')
+    return ''
   } catch (e) {
-    error.value = e.message || 'Failed to update booking'
     console.error('Error updating booking:', e)
-    return false
+    return e.message || t('failedToUpdateBooking')
   } finally {
     processing.value = false
   }
 }
 
+const ACTIONS = {
+  accept: { status: 'confirmed', title: 'confirmAcceptTitle', message: 'confirmAcceptMessage', button: 'yesAcceptBooking', success: 'bookingAcceptedSuccess', tone: 'success' },
+  reject: { status: 'cancelled', title: 'confirmRejectTitle', message: 'confirmRejectMessage', button: 'yesRejectBooking', success: 'bookingRejectedSuccess', tone: 'danger' },
+  complete: { status: 'completed', title: 'completeThisBooking', message: 'confirmCompleteMessage', button: 'yesCompleteBooking', success: 'bookingCompletedSuccess', tone: 'success' },
+  cancel: { status: 'cancelled', title: 'cancelBooking', message: 'confirmCancelMessage', button: 'yesCancelBooking', success: 'bookingCancelledSuccess', tone: 'danger' },
+}
+const currentAction = computed(() => ACTIONS[confirmationModal.value.action] || ACTIONS.accept)
+
 const openBookingConfirmation = (booking, action) => {
-  if (action === 'accept') {
-    confirmBookingAction(booking, 'accept')
-    return
-  }
   confirmationModal.value = {
     visible: true,
     booking,
@@ -241,6 +187,7 @@ const openBookingConfirmation = (booking, action) => {
 }
 
 const closeBookingConfirmation = () => {
+  if (processing.value) return
   confirmationModal.value = {
     visible: false,
     booking: null,
@@ -248,47 +195,17 @@ const closeBookingConfirmation = () => {
   }
 }
 
-const confirmBookingAction = async (booking, action) => {
-  const targetBooking = booking || confirmationModal.value.booking
-  if (!targetBooking) return
+const confirmBookingAction = async () => {
+  const { booking, action } = confirmationModal.value
+  const config = ACTIONS[action]
+  if (!booking?.id || !config) return
 
-  const targetStatus = action === 'accept' ? 'confirmed' : 'cancelled'
-  const success = await updateBookingStatus(targetBooking.id, targetStatus)
-
-  if (success) {
-    closeBookingConfirmation()
-    if (action === 'accept') {
-      toast.success('Booking accepted successfully.')
-    } else {
-      toast.success('Booking rejected.')
-    }
+  const errorMessage = await updateBookingStatus(booking.id, config.status)
+  if (!errorMessage) {
+    confirmationModal.value = { visible: false, booking: null, action: '' }
+    toast.success(t(config.success))
   } else {
-    toast.error('Failed to update booking.')
-  }
-}
-
-const openCompletionModal = (booking) => {
-  submitCompletion(booking)
-}
-
-const closeCompletionModal = () => {
-  completionModal.value = {
-    visible: false,
-    booking: null,
-    notes: ''
-  }
-}
-
-const submitCompletion = async (booking) => {
-  const targetBooking = booking || completionModal.value.booking
-  if (!targetBooking) return
-
-  const success = await updateBookingStatus(targetBooking.id, 'completed')
-  if (success) {
-    closeCompletionModal()
-    toast.success('Booking marked as completed.')
-  } else {
-    toast.error('Failed to complete booking.')
+    toast.error(errorMessage)
   }
 }
 
@@ -300,63 +217,6 @@ const openBookingDetails = (booking) => {
 const closeBookingDetails = () => {
   showDetailModal.value = false
   selectedBookingDetail.value = null
-}
-
-const openCancelModal = (booking) => {
-  cancelModal.value = {
-    visible: true,
-    booking
-  }
-  cancelError.value = ''
-}
-
-const closeCancelModal = () => {
-  cancelModal.value = {
-    visible: false,
-    booking: null
-  }
-  cancelError.value = ''
-}
-
-const confirmCancelBooking = async () => {
-  const booking = cancelModal.value.booking
-  if (!booking?.id) return
-
-  cancelLoading.value = true
-  cancelError.value = ''
-
-  try {
-    const token = getStoredToken()
-    const headers = {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json'
-    }
-    if (token) headers.Authorization = `Bearer ${token}`
-
-    const response = await fetch(`${API_BASE}/bookings/${booking.id}`, {
-      method: 'PUT',
-      headers,
-      body: JSON.stringify({ status: 'cancelled' })
-    })
-
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}))
-      throw new Error(data.message || data.error || 'Failed to cancel booking')
-    }
-
-    // Update the booking in the local list
-    bookings.value = bookings.value.map((b) =>
-      b.id === booking.id ? { ...b, status: 'cancelled' } : b
-    )
-
-    closeCancelModal()
-    toast.success('Booking cancelled successfully.')
-  } catch (err) {
-    cancelError.value = err.message || 'Unable to cancel booking'
-    toast.error(cancelError.value)
-  } finally {
-    cancelLoading.value = false
-  }
 }
 
 const detailVehicleData = computed(() => {
@@ -379,10 +239,7 @@ const detailVehicleData = computed(() => {
 })
 const detailCustomerData = computed(() => selectedBookingDetail.value?.user_details || {})
 const detailShopData = computed(() => selectedBookingDetail.value?.shop_details || {})
-const detailDaysCount = computed(() => {
-  if (!selectedBookingDetail.value) return 0
-  return getTotalDays(selectedBookingDetail.value.start_date, selectedBookingDetail.value.end_date) || 0
-})
+const detailDaysCount = computed(() => Number(selectedBookingDetail.value?.total_days) || 0)
 const detailPricePerDay = computed(() => {
   const booking = selectedBookingDetail.value
   if (!booking) return 0
@@ -460,13 +317,9 @@ const getStatusClass = (status) => {
 }
 
 const getStatusLabel = (status) => {
-  const labels = {
-    pending: 'Pending',
-    confirmed: 'Confirmed',
-    completed: 'Completed',
-    cancelled: 'Cancelled',
-  }
-  return labels[status?.toLowerCase()] || 'Pending'
+  const keys = ['pending', 'confirmed', 'completed', 'cancelled']
+  const key = String(status || '').toLowerCase()
+  return keys.includes(key) ? t(key) : t('pending')
 }
 
 const getPaymentStatusClass = (status) => {
@@ -505,12 +358,7 @@ const formatCurrency = (value) => {
   }).format(amount)
 }
 
-const getTotalDays = (start, end) => {
-  if (!start || !end) return 0
-  const diff = Math.abs(new Date(end) - new Date(start))
-  if (Number.isNaN(diff)) return 0
-  return Math.ceil(diff / (1000 * 60 * 60 * 24)) || 1
-}
+const formatDays = (days) => t('daysCount', Number(days) || 0)
 </script>
 
 <template>
@@ -535,9 +383,10 @@ const getTotalDays = (start, end) => {
             v-model="searchQuery"
             type="text"
             class="search-input"
-            placeholder="Search booking, customer, vehicle, or status..."
+            :placeholder="t('searchBookingsPlaceholder')"
+            :aria-label="t('searchBookingsPlaceholder')"
           />
-          <button type="button" class="search-btn" aria-label="Search">
+          <button type="button" class="search-btn" :aria-label="t('search')">
             <svg class="search-icon-svg" viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="11" cy="11" r="7"></circle>
               <line x1="16.65" y1="16.65" x2="21" y2="21"></line>
@@ -549,12 +398,15 @@ const getTotalDays = (start, end) => {
 
     <section class="booking-list-wrap">
       <div v-if="loading" class="empty-state">{{ $t('loadingBookings') }}</div>
-      <div v-else-if="error" class="empty-state">{{ error }}</div>
+      <div v-else-if="error && bookings.length === 0" class="empty-state">
+        {{ error }}
+        <button type="button" class="see-more-btn" @click="fetchShopBookings()">{{ $t('retry') }}</button>
+      </div>
       <div v-else-if="filteredBookings.length === 0" class="empty-state">{{ $t('noBookingsFound') }}</div>
 
       <article v-for="booking in displayedBookings" :key="booking.id" class="booking-card">
         <div class="booking-image">
-          <img :src="booking.image" :alt="booking.vehicle_name" class="vehicle-img" />
+          <img :src="booking.image || VEHICLE_PLACEHOLDER" :alt="booking.vehicle_name" class="vehicle-img" @error="useVehiclePlaceholder" />
         </div>
 
         <div class="booking-info">
@@ -568,8 +420,8 @@ const getTotalDays = (start, end) => {
           <p><span class="meta-label">{{ $t('contact2') }}</span> {{ booking.customer_phone || booking.customer_email || 'N/A' }}</p>
           <p>
             <span class="meta-label">{{ $t('date2') }}</span>
-            {{ formatDate(booking.start_date) }} to {{ formatDate(booking.end_date) }}
-            ({{ getTotalDays(booking.start_date, booking.end_date) }} days)
+            {{ $t('dateRange', { start: formatDate(booking.start_date), end: formatDate(booking.end_date) }) }}
+            ({{ formatDays(booking.total_days) }})
           </p>
           <p>
             <span class="meta-label">{{ $t('payment') }}</span>
@@ -611,10 +463,17 @@ const getTotalDays = (start, end) => {
               <button
                 type="button"
                 class="action-btn btn-complete"
-                @click="openCompletionModal(booking)"
+                @click="openBookingConfirmation(booking, 'complete')"
                 :disabled="processing"
               >
-                <i class="fa-solid fa-star"></i>{{ $t('complete') }}</button>
+                <i class="fa-solid fa-flag-checkered"></i>{{ $t('complete') }}</button>
+              <button
+                type="button"
+                class="action-btn btn-red"
+                @click="openBookingConfirmation(booking, 'cancel')"
+                :disabled="processing"
+              >
+                <i class="fa-solid fa-ban"></i>{{ $t('cancelBooking') }}</button>
             </template>
             <template v-else-if="booking.status === 'completed'">
               <button
@@ -642,45 +501,11 @@ const getTotalDays = (start, end) => {
       
       <div class="see-more-container">
         <button v-if="hasMoreBookings" class="see-more-btn" type="button" @click="showMore">
-          See More ({{ filteredBookings.length - visibleCount }} more)
+          {{ $t('seeMoreCount', { count: filteredBookings.length - visibleCount }) }}
         </button>
         <button v-else-if="visibleCount > 4" class="see-more-btn" type="button" @click="showLess">{{ $t('showLess') }}</button>
       </div>
     </section>
-
-    <!-- Cancel Booking Modal -->
-    <div v-if="cancelModal.visible" class="cancel-modal-backdrop" @click.self="closeCancelModal">
-      <div class="cancel-modal-card">
-        <div class="cancel-modal-header">
-          <h2>{{ $t('cancelBooking') }}</h2>
-          <button type="button" class="cancel-modal-close" @click="closeCancelModal">
-            &times;
-          </button>
-        </div>
-        <div class="cancel-modal-body">
-          <p>{{ $t('areYouSureYouWantToCancelThisBooking') }}</p>
-          <div class="cancel-modal-details">
-            <p><strong>{{ $t('vehicle4') }}</strong> {{ cancelModal.booking?.vehicle_name }}</p>
-            <p><strong>{{ $t('customer4') }}</strong> {{ cancelModal.booking?.customer_name }}</p>
-            <p><strong>{{ $t('date2') }}</strong> {{ formatDate(cancelModal.booking?.start_date) }} to {{ formatDate(cancelModal.booking?.end_date) }}</p>
-            <p><strong>{{ $t('total2') }}</strong> {{ formatCurrency(cancelModal.booking?.total_price) }}</p>
-          </div>
-          <p class="cancel-warning">{{ $t('noteCancellationMayBeSubjectToTheShopSRefundPolicy') }}</p>
-          <p v-if="cancelError" class="cancel-error">{{ cancelError }}</p>
-        </div>
-        <div class="cancel-modal-actions">
-          <button type="button" class="cancel-modal-cancel" @click="closeCancelModal">{{ $t('keepBooking') }}</button>
-          <button 
-            type="button" 
-            class="cancel-modal-confirm" 
-            :disabled="cancelLoading"
-            @click="confirmCancelBooking"
-          >
-            {{ cancelLoading ? 'Cancelling...' : 'Yes, Cancel Booking' }}
-          </button>
-        </div>
-      </div>
-    </div>
 
     <div
       v-if="confirmationModal.visible"
@@ -691,37 +516,30 @@ const getTotalDays = (start, end) => {
     >
       <div class="confirm-modal-card">
         <div class="confirm-modal-header">
-          <h2>
-            {{ confirmationModal.action === 'accept' ? 'Confirm acceptance' : 'Confirm rejection' }}
-          </h2>
+          <h2>{{ $t(currentAction.title) }}</h2>
         </div>
         <div class="confirm-modal-body">
-          <p>{{ $t('youAreAboutTo') }}<strong>{{ confirmationModal.action === 'accept' ? 'accept' : 'reject' }}</strong>{{ $t('theReservationFor') }}<strong>{{ confirmationModal.booking?.vehicle_name || 'the vehicle' }}</strong>{{ $t('bookedBy') }}<strong>{{ confirmationModal.booking?.customer_name || 'the customer' }}</strong>.
-          </p>
+          <p>{{ $t(currentAction.message, { vehicle: confirmationModal.booking?.vehicle_name || '—', customer: confirmationModal.booking?.customer_name || '—' }) }}</p>
           <p class="confirm-modal-period">
-            {{ formatDate(confirmationModal.booking?.start_date) }} to
-            {{ formatDate(confirmationModal.booking?.end_date) }}
-            ({{ getTotalDays(confirmationModal.booking?.start_date, confirmationModal.booking?.end_date) }} days)
+            {{ $t('dateRange', { start: formatDate(confirmationModal.booking?.start_date), end: formatDate(confirmationModal.booking?.end_date) }) }}
+            ({{ formatDays(confirmationModal.booking?.total_days) }})
           </p>
           <p class="confirm-modal-detail">
             <span>{{ $t('total2') }}</span>
             {{ formatCurrency(confirmationModal.booking?.total_price || 0) }}
           </p>
+          <p v-if="confirmationModal.action !== 'accept'" class="confirm-modal-note">{{ $t('actionCannotBeUndone') }}</p>
         </div>
         <div class="confirm-modal-actions">
-          <button type="button" class="confirm-cancel-btn" @click="closeBookingConfirmation">{{ $t('cancel') }}</button>
+          <button type="button" class="confirm-cancel-btn" :disabled="processing" @click="closeBookingConfirmation">{{ $t('goBack') }}</button>
           <button
             type="button"
             class="confirm-submit-btn"
-            :class="{ reject: confirmationModal.action === 'reject' }"
+            :class="{ reject: currentAction.tone === 'danger' }"
             :disabled="processing"
             @click="confirmBookingAction"
           >
-            {{ processing
-              ? 'Processing...'
-              : confirmationModal.action === 'accept'
-                ? 'Yes, accept the booking'
-                : 'Yes, reject the booking' }}
+            {{ processing ? $t('processing') : $t(currentAction.button) }}
           </button>
         </div>
       </div>
@@ -735,14 +553,14 @@ const getTotalDays = (start, end) => {
         <button
           type="button"
           class="booking-detail-close"
-          aria-label="Close booking details"
+:aria-label="t('close')"
           @click="closeBookingDetails"
         >
           <span aria-hidden="true">&times;</span>
         </button>
         <div class="booking-detail-header">
           <div>
-            <h3>{{ selectedBookingDetail?.vehicle_name || 'Booking Detail' }}</h3>
+            <h3>{{ selectedBookingDetail?.vehicle_name || $t('bookingDetail') }}</h3>
             <p class="booking-detail-code">{{ detailBookingCode }}</p>
           </div>
           <span :class="['status-pill', getStatusClass(selectedBookingDetail?.status)]">
@@ -752,14 +570,14 @@ const getTotalDays = (start, end) => {
 
         <div class="booking-detail-highlight">
           <div class="highlight-chip">
-            <div class="chip-icon" aria-hidden="true">📅</div>
+            <div class="chip-icon" aria-hidden="true"><i class="fa-regular fa-calendar"></i></div>
             <div>
-              <span>{{ $t('bookedOn') }}</span>
-              <strong>{{ formatDate(selectedBookingDetail?.start_date) || 'TBD' }}</strong>
+              <span>{{ $t('pickupDate') }}</span>
+              <strong>{{ formatDate(selectedBookingDetail?.start_date) }}</strong>
             </div>
           </div>
           <div class="highlight-chip neon">
-            <div class="chip-icon" aria-hidden="true">⚡</div>
+            <div class="chip-icon" aria-hidden="true"><i class="fa-solid fa-circle-info"></i></div>
             <div>
               <span>{{ $t('currentStatus') }}</span>
               <strong>{{ detailStatusText }}</strong>
@@ -771,7 +589,7 @@ const getTotalDays = (start, end) => {
           <div class="detail-card">
           <div class="detail-card-row">
             <span>{{ $t('duration') }}</span>
-            <strong>{{ detailDaysCount }} day(s)</strong>
+            <strong>{{ formatDays(detailDaysCount) }}</strong>
             </div>
             <div class="detail-card-row">
               <span>{{ $t('dailyRate') }}</span>
@@ -814,33 +632,6 @@ const getTotalDays = (start, end) => {
             <span v-if="detailVehicleData?.insurance_fee">{{ $t('insurance2') }}<strong>${{ detailVehicleData.insurance_fee }}</strong></span>
             <span v-if="detailVehicleData?.taxes_fee">{{ $t('taxes') }}<strong>${{ detailVehicleData.taxes_fee }}</strong></span>
           </div>
-        </div>
-      </div>
-    </div>
-    <div
-      v-if="completionModal.visible"
-      class="completion-modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      @click.self="closeCompletionModal"
-    >
-      <div class="completion-modal-card">
-        <div class="completion-modal-header">
-          <div>
-            <h2>{{ $t('completeThisBooking') }}</h2>
-          </div>
-          <button type="button" class="completion-close" @click="closeCompletionModal">
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-        </div>
-        <div class="completion-modal-body">
-          <p>{{ $t('areYouSureYouWantToMarkThisBookingAsCompleted') }}</p>
-        </div>
-        <div class="completion-modal-actions">
-          <button type="button" class="completion-cancel" @click="closeCompletionModal">{{ $t('cancel') }}</button>
-          <button type="button" class="completion-primary" @click="submitCompletion" :disabled="processing">
-            {{ processing ? 'Completing...' : 'Complete booking' }}
-          </button>
         </div>
       </div>
     </div>

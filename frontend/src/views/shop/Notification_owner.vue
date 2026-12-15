@@ -12,13 +12,15 @@
       </div>
     </header>
 
-    <div class="notification-tabs">
+    <div class="notification-tabs" role="tablist">
       <button
         v-for="tab in tabOptions"
         :key="tab.value"
         type="button"
+        role="tab"
         class="tab-pill"
         :class="{ active: activeTab === tab.value }"
+        :aria-selected="activeTab === tab.value"
         @click="activeTab = tab.value"
       >
         {{ tab.label }}
@@ -26,10 +28,10 @@
     </div>
 
     <section class="notification-list">
-      <template v-if="isLoading">
+      <template v-if="isLoading && !notifications.length">
         <div class="empty-state">{{ $t('loadingNotifications2') }}</div>
       </template>
-      <template v-else-if="error">
+      <template v-else-if="error && !notifications.length">
         <div class="empty-state error">{{ error }}</div>
       </template>
       <template v-else-if="!visibleNotifications.length">
@@ -40,44 +42,44 @@
           v-for="item in visibleNotifications"
           :key="item.id"
           class="notification-card"
-          :class="{ unread: item.status === 'unread' }"
+          :class="{ unread: item.status === 'unread', clickable: !!sectionFor(item) }"
+          role="button"
+          tabindex="0"
           @click="handleOwnerNotificationClick(item)"
-          @dblclick.prevent="openReportForNotification(item)"
+          @keydown.enter.prevent="handleOwnerNotificationClick(item)"
         >
           <header class="notification-card__top">
             <div class="notification-card__user">
-              <div class="notification-card__avatar">
+              <div class="notification-card__avatar" aria-hidden="true">
                 <img
                   v-if="item.user?.avatar"
                   :src="item.user.avatar"
-                  :alt="item.user?.name || 'Notification avatar'"
+                  alt=""
                 />
-                <span v-else>{{ item.user?.name?.charAt(0) || 'N' }}</span>
+                <span v-else>{{ initialsOf(item.user?.name) }}</span>
               </div>
               <div>
-                <p class="notification-card__title">{{ formatNotificationTitle(item) }}</p>
-                <p class="notification-card__subtitle">{{ item.message || 'No additional details' }}</p>
+                <p class="notification-card__title">{{ item.action || $t('notification') }}</p>
+                <p v-if="item.message" class="notification-card__subtitle">{{ item.message }}</p>
               </div>
             </div>
-            <button class="toggle-read" type="button" @click.stop="toggleReadStatus(item.id)">
-              {{ item.status === 'unread' ? 'Mark as read' : 'Mark as unread' }}
+            <button class="toggle-read" type="button" @click.stop="onToggleRead(item)">
+              {{ item.status === 'unread' ? $t('markAsRead') : $t('markAsUnread') }}
             </button>
           </header>
 
           <div class="notification-card__meta">
             <span>{{ formatRelativeTime(item.timestamp) }}</span>
-            <span class="notification-card__duration">{{ formatWorkDuration(item.timestamp) }}</span>
+            <span v-if="sectionFor(item)" class="notification-card__duration">{{ $t('openSection', { section: sectionLabel(item) }) }}</span>
           </div>
-
-          
         </article>
         <button
           v-if="hasHiddenNotifications"
           type="button"
           class="see-more-btn"
-          @click="showAllNotifications = !showAllNotifications"
+          @click="visibleCount += PAGE_SIZE"
         >
-          {{ showAllNotifications ? 'See less' : 'See more' }}
+          {{ $t('seeMoreCount', { count: filteredNotifications.length - visibleNotifications.length }) }}
         </button>
       </template>
     </section>
@@ -86,49 +88,18 @@
       <button
         class="ghost-btn"
         type="button"
-        @click="markAllAsRead(props.shopId)"
-        :disabled="!filteredNotifications.length || isLoading"
-      >{{ $t('seePastNotifications') }}</button>
+        @click="onMarkAllRead"
+        :disabled="!unreadCount || markingAll"
+      >{{ $t('markAllAsRead') }}</button>
     </footer>
-    <div v-if="replyModalVisible" class="reply-modal" role="dialog" aria-modal="true">
-      <div class="reply-modal__panel">
-        <header class="reply-modal__header">
-          <div>
-            <p class="reply-modal__title">{{ $t('replyToCustomer') }}</p>
-            <p class="reply-modal__subtitle">{{ $t('sendAQuickResponseToKeepThemInformed') }}</p>
-          </div>
-          <button type="button" class="icon-btn" @click="closeReplyModal">
-            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-            <span class="sr-only">{{ $t('close') }}</span>
-          </button>
-        </header>
-        <div class="reply-modal__body">
-          <label>
-            <span>{{ $t('subject') }}</span>
-            <input v-model="replySubject" type="text" placeholder="Subject" />
-          </label>
-          <label>
-            <span>{{ $t('message') }}</span>
-            <textarea v-model="replyBody" rows="4" placeholder="Type your reply here..."></textarea>
-          </label>
-        </div>
-        <div class="reply-modal__actions">
-          <button type="button" class="ghost-btn" :disabled="isSendingReply" @click="closeReplyModal">{{ $t('cancel') }}</button>
-          <button type="button" class="btn btn-primary" :disabled="isSendingReply" @click="sendReply">
-            {{ isSendingReply ? 'Sending…' : 'Send reply' }}
-          </button>
-        </div>
-      </div>
-    </div>
   </div>
 </template>
 
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useNotifications } from '@/composables/useNotifications'
 import { useToast } from '@/composables/useToast'
-import api from '@/services/api'
 
 const props = defineProps({
   shopId: {
@@ -136,6 +107,9 @@ const props = defineProps({
     default: null
   }
 })
+
+const emit = defineEmits(['navigate'])
+const { t, locale } = useI18n()
 
 const {
   notifications,
@@ -146,20 +120,21 @@ const {
   toggleReadStatus,
   markAllAsRead
 } = useNotifications()
-const router = useRouter()
 
 const toast = useToast()
+const PAGE_SIZE = 10
 
-const tabOptions = [
-  { label: 'All', value: 'all' },
-  { label: 'Comments', value: 'message' },
-  { label: 'Submitted For Review', value: 'booking' },
-  { label: 'Discount', value: 'coupon' },
-  { label: 'Payments', value: 'payment' }
-]
+const tabOptions = computed(() => [
+  { label: t('all'), value: 'all' },
+  { label: t('bookings'), value: 'booking' },
+  { label: t('payments'), value: 'payment' },
+  { label: t('messagesTab'), value: 'message' },
+  { label: t('coupons'), value: 'coupon' }
+])
 
 const activeTab = ref('all')
-const showAllNotifications = ref(false)
+const visibleCount = ref(PAGE_SIZE)
+const markingAll = ref(false)
 
 const refreshNotifications = () => {
   loadNotifications(props.shopId).catch(() => {})
@@ -173,10 +148,14 @@ watch(
   { immediate: true }
 )
 
+watch(activeTab, () => {
+  visibleCount.value = PAGE_SIZE
+})
+
 const filteredNotifications = computed(() => {
   let base = notifications.value || []
   if (props.shopId) {
-    base = base.filter((item) => String(item.shopId) === String(props.shopId))
+    base = base.filter((item) => !item.shopId || String(item.shopId) === String(props.shopId))
   }
   if (activeTab.value !== 'all') {
     base = base.filter((item) => item.type === activeTab.value)
@@ -184,178 +163,81 @@ const filteredNotifications = computed(() => {
   return base
 })
 
-const recentNotifications = computed(() => {
-  const cutoff = Date.now() - (24 * 60 * 60 * 1000)
-  return filteredNotifications.value.filter((item) => {
-    const timestamp = Number(new Date(item.timestamp))
-    if (!Number.isFinite(timestamp)) return true
-    return timestamp >= cutoff
-  })
-})
+const visibleNotifications = computed(() => filteredNotifications.value.slice(0, visibleCount.value))
+const hasHiddenNotifications = computed(() => filteredNotifications.value.length > visibleCount.value)
 
-const visibleNotifications = computed(() => {
-  if (showAllNotifications.value) return recentNotifications.value
-  return recentNotifications.value.slice(0, 4)
-})
-
-const hasHiddenNotifications = computed(() => recentNotifications.value.length > 4)
-
-const replyModalVisible = ref(false)
-const replyTarget = ref(null)
-const replySubject = ref('')
-const replyBody = ref('')
-const isSendingReply = ref(false)
-
-const openReplyModal = (item) => {
-  replyTarget.value = item
-  replySubject.value = item?.action || ''
-  replyBody.value = ''
-  replyModalVisible.value = true
-}
-
-const closeReplyModal = () => {
-  replyModalVisible.value = false
-  replyTarget.value = null
-  replySubject.value = ''
-  replyBody.value = ''
-}
-
-const replyRecipientId = computed(() => {
-  const target = replyTarget.value
-  if (!target) return null
-  return target.relatedSender?.id || target.user?.id || null
-})
-
-const sendReply = async () => {
-  if (!replyRecipientId.value) {
-    toast.error('Unable to determine recipient for this notification.')
-    return
-  }
-  const body = String(replyBody.value || '').trim()
-  if (!body) {
-    toast.error('Message body cannot be empty.')
-    return
-  }
-  const payload = {
-    receiver_id: replyRecipientId.value,
-    subject: replySubject.value || replyTarget.value?.action || 'Reply from shop owner',
-    body,
-    booking_id: replyTarget.value?.related?.id ?? null
-  }
-  isSendingReply.value = true
-  try {
-    await api.post('/messages', payload)
-    toast.success('Reply sent to the customer.')
-    closeReplyModal()
-  } catch (err) {
-    toast.error(err?.response?.data?.message || err?.message || 'Failed to send reply.')
-  } finally {
-    isSendingReply.value = false
-  }
-}
-
-const openBookingDetail = (item) => {
-  const bookingId = item?.related?.id
-  if (bookingId) {
-    router.push({ name: 'booking', params: { id: bookingId } })
-    return
-  }
-  router.push({ name: 'my-bookings' })
-}
-
-const openBookingList = () => {
-  router.push({ name: 'my-bookings' })
-}
-
-const openDashboard = () => {
-  router.push({ name: 'dashboard' })
-}
-
-const openNotificationCenter = () => {
-  router.push({ name: 'shop-notifications' })
+const initialsOf = (name) => {
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean)
+  if (!parts.length) return 'N'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase()
 }
 
 const normalizeTypeKey = (item) => {
   const raw = item.related?.type || item.type || ''
-  const segments = raw.split('\\').filter(Boolean)
+  const segments = String(raw).split('\\').filter(Boolean)
   const base = segments.length ? segments.at(-1) : raw
-  return String(base || '').toLowerCase()
+  return String(base || item.type || '').toLowerCase()
 }
 
-const resolveOwnerNotificationRoute = (item) => {
-  const typeKey = normalizeTypeKey(item)
-  const bookingId = item.related?.id
-  if (typeKey === 'booking' && bookingId) {
-    return { name: 'booking', params: { id: bookingId } }
-  }
-  if (typeKey === 'message') {
-    return { name: 'dashboard', query: { section: 'messages' } }
-  }
-  if (typeKey === 'payment') {
-    return { name: 'shop-report', query: { reportType: 'payment' } }
-  }
-  return null
+// Dashboard section that handles each notification type
+const SECTION_BY_TYPE = {
+  booking: 'bookings',
+  payment: 'payments',
+  coupon: 'coupons',
+  rating: 'reviews',
+  review: 'reviews',
+  feedback: 'reviews',
+  shop: 'my-shop'
+}
+const SECTION_LABEL_KEYS = {
+  bookings: 'bookings',
+  payments: 'payments',
+  coupons: 'coupons',
+  reviews: 'reviewsFeedback',
+  'my-shop': 'myShop'
 }
 
-const handleOwnerNotificationClick = (item) => {
-  const target = resolveOwnerNotificationRoute(item)
-  if (target) {
-    router.push(target)
-  } else {
-    openReportForNotification(item)
+const sectionFor = (item) => SECTION_BY_TYPE[normalizeTypeKey(item)] || SECTION_BY_TYPE[item.type] || null
+const sectionLabel = (item) => {
+  const section = sectionFor(item)
+  return section ? t(SECTION_LABEL_KEYS[section]) : ''
+}
+
+const markRead = async (item) => {
+  if (item.status !== 'unread') return
+  try {
+    await toggleReadStatus(item.id)
+  } catch {
+    // non-blocking
   }
 }
 
-const openReportForNotification = (item) => {
-  if (!props.shopId) return
-  const focus = String(item?.type || 'general').trim().toLowerCase()
-  router.push({
-    name: 'shop-report',
-    query: {
-      reportType: focus
-    }
-  })
+const handleOwnerNotificationClick = async (item) => {
+  const section = sectionFor(item)
+  await markRead(item)
+  if (section) emit('navigate', section)
 }
 
-const getActionButtons = (item) => {
-  const buttons = []
-  if (item.type === 'booking') {
-    buttons.push({
-      label: 'View booking',
-      variant: 'primary',
-      handler: () => openBookingDetail(item)
-    })
-    return buttons
+const onToggleRead = async (item) => {
+  try {
+    await toggleReadStatus(item.id)
+  } catch {
+    toast.error(t('failedToUpdateNotification'))
   }
-  if (item.type === 'message') {
-    buttons.push({
-      label: 'Open dashboard',
-      variant: 'primary',
-      handler: openDashboard
-    })
-    buttons.push({
-      label: 'Reply',
-      variant: 'secondary',
-      handler: () => openReplyModal(item)
-    })
-    return buttons
-  }
-  buttons.push({
-    label: 'View notification',
-    variant: 'primary',
-    handler: openNotificationCenter
-  })
-  return buttons
 }
 
-const formatNotificationTitle = (item) => {
-  const verbMap = {
-    booking: 'has pushed',
-    message: 'has commented on',
-    general: 'shared'
+const onMarkAllRead = async () => {
+  if (markingAll.value) return
+  markingAll.value = true
+  try {
+    await markAllAsRead(props.shopId)
+    toast.success(t('allNotificationsMarkedRead'))
+  } catch {
+    toast.error(t('failedToUpdateNotification'))
+  } finally {
+    markingAll.value = false
   }
-  const verb = verbMap[item.type] || 'sent'
-  return `${item.user?.name || 'Someone'} ${verb} ${item.action || 'an update'}`
 }
 
 const unreadCountDisplay = computed(() => {
@@ -364,50 +246,36 @@ const unreadCountDisplay = computed(() => {
 })
 
 const formatRelativeTime = (timestamp) => {
-  if (!timestamp) return 'Just now'
-  const now = Date.now()
-  const target = new Date(timestamp).getTime()
-  const diffMs = now - target
-  const minutes = Math.floor(diffMs / 60000)
-  if (minutes < 1) return 'Just now'
-  if (minutes < 60) return `${minutes}m ago`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
-  const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d ago`
-  return new Date(timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  const date = timestamp ? new Date(timestamp) : null
+  if (!date || Number.isNaN(date.getTime())) return ''
+  const lang = String(locale.value || 'en').startsWith('kh') ? 'km' : locale.value
+  const seconds = Math.round((date.getTime() - Date.now()) / 1000)
+  if (Math.abs(seconds) >= 7 * 86400) {
+    return date.toLocaleDateString(lang, { month: 'short', day: 'numeric', year: 'numeric' })
+  }
+  const rtf = new Intl.RelativeTimeFormat(lang, { numeric: 'auto' })
+  const units = [['day', 86400], ['hour', 3600], ['minute', 60]]
+  for (const [unit, size] of units) {
+    if (Math.abs(seconds) >= size) return rtf.format(Math.round(seconds / size), unit)
+  }
+  return rtf.format(0, 'minute')
 }
-
-const formatWorkDuration = (timestamp) => {
-  if (!timestamp) return 'Worked 0M'
-  const diff = Math.max(0, Date.now() - new Date(timestamp).getTime())
-  const days = Math.floor(diff / 86400000)
-  const hours = Math.floor((diff % 86400000) / 3600000)
-  const minutes = Math.floor((diff % 3600000) / 60000)
-  const parts = []
-  if (days) parts.push(`${days}D`)
-  if (hours) parts.push(`${hours}H`)
-  if (minutes) parts.push(`${minutes}M`)
-  if (!parts.length) return 'Worked 0M'
-  return `Worked ${parts.join(' ')}`
-}
-
-watch(
-  filteredNotifications,
-  () => {
-    if (showAllNotifications.value && filteredNotifications.value.length <= 4) {
-      showAllNotifications.value = false
-    }
-  },
-  { deep: true }
-)
 </script>
 
 <style scoped>
+.notification-card.clickable {
+  cursor: pointer;
+}
+
+.notification-card:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
 .owner-notifications {
   min-height: 100vh;
   padding: 24px 20px;
-  background: #f4f7fb;
+  background: #f8fafc;
   color: #0f172a;
   font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   display: flex;
@@ -558,7 +426,7 @@ watch(
 
 .reply-modal__subtitle {
   margin: 0;
-  color: #6b7280;
+  color: #64748b;
   font-size: 0.8rem;
 }
 
@@ -637,11 +505,11 @@ watch(
   width: 44px;
   height: 44px;
   border-radius: 10px;
-  background: #eef2ff;
+  background: #eff6ff;
   display: grid;
   place-items: center;
   font-weight: 700;
-  color: #312e81;
+  color: #1e3a8a;
   font-size: 1rem;
   flex-shrink: 0;
 }
@@ -700,7 +568,7 @@ watch(
 }
 
 .notification-card__duration {
-  color: #111827;
+  color: #0f172a;
   font-weight: 600;
   font-size: 0.75rem;
 }
@@ -723,9 +591,9 @@ watch(
 }
 
 .action-btn.secondary {
-  background: #eef2ff;
-  color: #4338ca;
-  border: 1px solid #c7d2fe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
 }
 
 .action-btn:hover {

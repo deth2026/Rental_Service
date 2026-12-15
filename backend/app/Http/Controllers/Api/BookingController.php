@@ -120,6 +120,7 @@ class BookingController extends Controller
                 'start_date',
                 'total_days',
                 'rider_details',
+                'contact_phone',
                 'daily_rate',
                 'insurance_fee',
                 'taxes_fee',
@@ -130,6 +131,13 @@ class BookingController extends Controller
             ]), $request->all())
             : $request->all();
         $data['user_id'] = $booking?->user_id ?? Auth::id();
+
+        if (!array_key_exists('contact_phone', $data) && array_key_exists('phone_number', $data)) {
+            $data['contact_phone'] = $data['phone_number'];
+        }
+        if (array_key_exists('contact_phone', $data)) {
+            $data['contact_phone'] = $this->normalizeNullableString($data['contact_phone']);
+        }
 
         if (array_key_exists('rider_details', $data)) {
             $data['rider_details'] = $this->normalizeNullableString($data['rider_details']);
@@ -226,6 +234,7 @@ class BookingController extends Controller
             'start_date' => $isStatusUpdate ? 'nullable|date' : 'required|date',
             'total_days' => $isStatusUpdate ? 'nullable|integer|min:1' : 'required|integer|min:1',
             'rider_details' => 'nullable|string|max:255',
+            'contact_phone' => 'nullable|string|max:30',
             'daily_rate' => 'nullable|numeric|min:0',
             'insurance_fee' => 'nullable|numeric|min:0',
             'taxes_fee' => 'nullable|numeric|min:0',
@@ -350,7 +359,7 @@ class BookingController extends Controller
                     'shop_name' => $shop ? $shop->name : 'N/A',
                     'shop_image' => $shop ? ($shop->img_url_full ?? $shop->img_url ?? '') : '',
                     'start_date' => $booking->start_date,
-                    'end_date' => $booking->start_date ? date('Y-m-d', strtotime($booking->start_date . ' + ' . ($booking->total_days - 1) . ' days')) : null,
+                    'end_date' => $booking->start_date ? date('Y-m-d', strtotime($booking->start_date . ' + ' . ((int) $booking->total_days) . ' days')) : null,
                     'total_price' => $booking->total_price,
                     'status' => $booking->status,
                     'payment_status' => $booking->payment?->payment_status ?? 'pending',
@@ -360,6 +369,8 @@ class BookingController extends Controller
                     'image' => $vehicleImage,
                     'total_days' => $booking->total_days,
                     'daily_rate' => $booking->daily_rate,
+                    'created_at' => $booking->created_at,
+                    'contact_phone' => $booking->contact_phone,
                 'status_logs' => $statusLogs,
                 'rating' => $booking->rating ? [
                     'id' => $booking->rating->id,
@@ -372,7 +383,8 @@ class BookingController extends Controller
             
             return response()->json($formattedBookings);
         } catch (\Exception $e) {
-            return response()->json(['error' => $e->getMessage()], 500);
+            \Illuminate\Support\Facades\Log::error('Booking list failed', ['error' => $e->getMessage()]);
+            return response()->json(['error' => 'Could not load bookings. Please try again.'], 500);
         }
     }
 
@@ -454,7 +466,7 @@ class BookingController extends Controller
                     'shop_name' => $shop ? $shop->name : 'N/A',
                     'shop_image' => $shop ? ($shop->img_url_full ?? $shop->img_url ?? '') : '',
                     'start_date' => $booking->start_date,
-                    'end_date' => $booking->start_date ? date('Y-m-d', strtotime($booking->start_date . ' + ' . ($booking->total_days - 1) . ' days')) : null,
+                    'end_date' => $booking->start_date ? date('Y-m-d', strtotime($booking->start_date . ' + ' . ((int) $booking->total_days) . ' days')) : null,
                     'total_price' => $booking->total_price,
                       'status' => $booking->status,
                       'payment_status' => $booking->payment?->payment_status
@@ -488,7 +500,7 @@ class BookingController extends Controller
                     // Customer info for shop owner
                     'customer_name' => $customer ? $customer->name : 'N/A',
                     'customer_email' => $customer ? $customer->email : 'N/A',
-                    'customer_phone' => $customer ? $customer->phone : 'N/A',
+                    'customer_phone' => $booking->contact_phone ?: ($customer?->phone ?: 'N/A'),
                     'created_at' => $booking->created_at,
                     'rating' => $booking->rating ? [
                         'rating' => $booking->rating->rating,
@@ -500,7 +512,8 @@ class BookingController extends Controller
             
             return response()->json($formattedBookings);
         } catch (\Exception $e) {
-            return response()->json(['error' => $e->getMessage()], 500);
+            \Illuminate\Support\Facades\Log::error('Booking list failed', ['error' => $e->getMessage()]);
+            return response()->json(['error' => 'Could not load bookings. Please try again.'], 500);
         }
     }
 
@@ -520,12 +533,62 @@ class BookingController extends Controller
             $validated['status'] = in_array($status, self::CUSTOMER_CREATE_STATUSES, true) ? $status : 'pending';
         }
 
+        // Prices are always computed here; amounts sent by the browser are ignored.
+        if ($vehicle) {
+            $validated = array_merge($validated, $this->calculatePrice($vehicle, $validated));
+        }
+
         $record = Booking::create($validated);
 
         // Create notification for the booking
         NotificationService::bookingCreated($record);
 
-        return response()->json($record, 201);
+        $response = $record->toArray();
+        $response['booking_code'] = 'BK-' . date('Ymd', strtotime($record->created_at)) . '-' . str_pad($record->id, 4, '0', STR_PAD_LEFT);
+
+        return response()->json($response, 201);
+    }
+
+    /**
+     * daily rate x days + insurance (if the customer chose it) - valid coupon.
+     */
+    private function calculatePrice(Vehicle $vehicle, array $input): array
+    {
+        $days = max(1, (int) ($input['total_days'] ?? 1));
+        $dailyRate = (float) ($vehicle->price_per_day ?? 0);
+        $subtotal = $dailyRate * $days;
+
+        $wantsInsurance = (float) ($input['insurance_fee'] ?? 0) > 0;
+        $insurance = $wantsInsurance ? (float) ($vehicle->insurance_fee ?? 0) : 0.0;
+        $taxes = (float) ($vehicle->taxes_fee ?? 0);
+
+        $discount = 0.0;
+        $couponId = null;
+        if (!empty($input['coupon_id'])) {
+            $coupon = \App\Models\Coupon::find($input['coupon_id']);
+            $today = now()->startOfDay();
+            $valid = $coupon
+                && $coupon->is_active
+                && (!$coupon->valid_from || $today->gte(\Illuminate\Support\Carbon::parse($coupon->valid_from)->startOfDay()))
+                && (!$coupon->valid_until || $today->lte(\Illuminate\Support\Carbon::parse($coupon->valid_until)->endOfDay()))
+                && (empty($coupon->shop_id) || (int) $coupon->shop_id === (int) $vehicle->shop_id)
+                && ((float) ($coupon->minimum_amount ?? 0) <= $subtotal);
+
+            if ($valid) {
+                $couponId = $coupon->id;
+                $discount = $coupon->discount_percent !== null
+                    ? $subtotal * ((float) $coupon->discount_percent / 100)
+                    : (float) ($coupon->discount_amount ?? 0);
+            }
+        }
+
+        return [
+            'daily_rate' => round($dailyRate, 2),
+            'insurance_fee' => round($insurance, 2),
+            'taxes_fee' => round($taxes, 2),
+            'coupon_id' => $couponId,
+            'total_price' => round(max(0, $subtotal + $insurance + $taxes - $discount), 2),
+        ];
     }
 
     public function show(Request $request, Booking $booking)

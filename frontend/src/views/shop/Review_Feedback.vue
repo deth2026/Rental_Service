@@ -1,11 +1,10 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { useToast } from '@/composables/useToast'
+import { useI18n } from 'vue-i18n'
 import { feedbackApi, ratingApi } from '@/services/api'
-import { getSessionUser } from '@/services/auth'
 import '../../css/Feedback.css'
 
-const toast = useToast()
+const { t } = useI18n()
 
 const props = defineProps({
   shopId: {
@@ -20,7 +19,6 @@ const activeTab = ref('feedback') // 'feedback' or 'vehicles'
 
 // Feedback data
 const feedback = ref([])
-const newReply = ref('')
 const selected = ref(null)
 
 // Vehicle ratings data
@@ -32,18 +30,22 @@ const vehicleError = ref(null)
 const fetchFeedback = async () => {
   try {
     loading.value = true
+    error.value = null
     // Pass shop_id if available
-    const params = props.shopId ? { shop_id: props.shopId } : {}
+    const params = { per_page: 500 }
+    if (props.shopId) params.shop_id = props.shopId
     const response = await feedbackApi.getAll(params)
-    const data = response.data.data || response.data || []
-    
+    const raw = response.data?.data || response.data || []
+    const data = Array.isArray(raw) ? raw : []
+
     // Map database fields to expected format
     feedback.value = data.map(f => ({
       id: f.id,
       shop_id: f.shop_id,
-      customer: f.user_name || f.user_id || 'Anonymous',
+      customer: f.user_name ? String(f.user_name) : '',
       customerProfilePicture: f.user_profile_picture || null,
-      date: f.created_at ? new Date(f.created_at).toLocaleDateString('en-GB') : '',
+      createdAt: f.created_at || '',
+      date: formatDate(f.created_at),
       rating: f.rating || 0,
       ratingCount: f.rating_count ?? 1,
       vehicleName: f.vehicle_name || f.subject || 'Vehicle',
@@ -52,7 +54,7 @@ const fetchFeedback = async () => {
     }))
   } catch (err) {
     console.error('Error fetching feedback:', err)
-    error.value = 'Failed to load feedback data'
+    error.value = t('failedToLoadFeedback')
   } finally {
     loading.value = false
   }
@@ -71,7 +73,7 @@ const fetchVehicleRatings = async () => {
     vehicleRatings.value = data
   } catch (err) {
     console.error('Error fetching vehicle ratings:', err)
-    vehicleError.value = 'Failed to load vehicle ratings'
+    vehicleError.value = t('failedToLoadVehicleRatings')
   } finally {
     vehicleLoading.value = false
   }
@@ -103,21 +105,12 @@ const totalVehicleRatings = computed(() => {
   return vehicleRatings.value.reduce((a, b) => a + b.total_ratings, 0)
 })
 
-const openReply = (f) => { 
+const openReply = (f) => {
   selected.value = f
-  newReply.value = f.reply || '' 
 }
 
-const closeReply = () => { 
+const closeReply = () => {
   selected.value = null
-  newReply.value = ''
-}
-
-const saveReply = () => { 
-  if (!selected.value) return
-  selected.value.reply = newReply.value
-  selected.value = null
-  toast.success('Reply saved successfully.')
 }
 
 // Generate stars array for rendering
@@ -130,11 +123,14 @@ const formatRatingValue = (value) => {
   return Number(value).toFixed(1)
 }
 
-// Format date for vehicle ratings
-const formatDate = (dateStr) => {
+// Display date (dd/mm/yyyy) — sorting always uses the raw created_at
+function formatDate (dateStr) {
   if (!dateStr) return ''
-  return new Date(dateStr).toLocaleDateString('en-GB')
+  const d = new Date(dateStr)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB')
 }
+
+const customerLabel = (name) => (name ? String(name) : t('anonymousCustomer'))
 
 // Filter ratings to only show those with comments
 const getRatingsWithComments = (ratings) => {
@@ -150,6 +146,7 @@ const combinedFeedback = computed(() => {
   feedback.value.forEach(f => {
     items.push({
       id: `feedback-${f.id}`,
+      createdAt: f.createdAt,
       date: f.date,
       customer: f.customer,
       customerProfilePicture: f.customerProfilePicture || null,
@@ -169,8 +166,9 @@ const combinedFeedback = computed(() => {
         if (r.comment && r.comment.trim() !== '') {
           items.push({
             id: `rating-${r.id}`,
+            createdAt: r.created_at || '',
             date: formatDate(r.created_at),
-            customer: r.user_name,
+            customer: r.user_name ? String(r.user_name) : '',
             customerProfilePicture: r.user_profile_picture || null,
             rating: r.rating,
             ratingCount: 1,
@@ -185,11 +183,11 @@ const combinedFeedback = computed(() => {
   })
   
   // Sort by date (most recent first)
-  return items.sort((a, b) => {
-    const dateA = new Date(a.date)
-    const dateB = new Date(b.date)
-    return dateB - dateA
-  })
+  const timeOf = (value) => {
+    const time = value ? new Date(value).getTime() : 0
+    return Number.isFinite(time) ? time : 0
+  }
+  return items.sort((a, b) => timeOf(b.createdAt) - timeOf(a.createdAt))
 })
 
 // Search functionality
@@ -198,20 +196,20 @@ const searchQuery = ref('')
 // Filtered feedback based on search
 const filteredFeedback = computed(() => {
   if (!searchQuery.value.trim()) return combinedFeedback.value
-  const query = searchQuery.value.toLowerCase()
-  return combinedFeedback.value.filter(f => 
-    (f.customer && f.customer.toLowerCase().includes(query)) ||
-    (f.vehicleName && f.vehicleName.toLowerCase().includes(query)) ||
-    (f.comment && f.comment.toLowerCase().includes(query))
+  const query = searchQuery.value.trim().toLowerCase()
+  return combinedFeedback.value.filter(f =>
+    String(f.customer || '').toLowerCase().includes(query) ||
+    String(f.vehicleName || '').toLowerCase().includes(query) ||
+    String(f.comment || '').toLowerCase().includes(query)
   )
 })
 
 // Filtered vehicle ratings based on search
 const filteredVehicleRatings = computed(() => {
   if (!searchQuery.value.trim()) return vehicleRatings.value
-  const query = searchQuery.value.toLowerCase()
-  return vehicleRatings.value.filter(v => 
-    v.vehicle_name && v.vehicle_name.toLowerCase().includes(query)
+  const query = searchQuery.value.trim().toLowerCase()
+  return vehicleRatings.value.filter(v =>
+    String(v.vehicle_name || '').toLowerCase().includes(query)
   )
 })
 
@@ -273,7 +271,8 @@ const getRatingDistribution = (ratings) => {
           <input 
             type="text" 
             v-model="searchQuery" 
-            placeholder="Search customer or vehicle name..." 
+:placeholder="$t('searchCustomerOrVehicle')"
+            :aria-label="$t('searchCustomerOrVehicle')"
             class="search-input"
           />
         </div>
@@ -304,10 +303,13 @@ const getRatingDistribution = (ratings) => {
           <div class="feedback-table">
             <div class="feedback-table-row header">
               <div class="cell date">{{ $t('date') }}</div>
-              <div class="cell provider">{{ $t('provider') }}</div>
+              <div class="cell provider">{{ $t('customer') }}</div>
               <div class="cell vehicle">{{ $t('vehicle') }}</div>
               <div class="cell rating">{{ $t('rating') }}</div>
               <div class="cell comment">{{ $t('comment2') }}</div>
+            </div>
+            <div v-if="!filteredFeedback.length" class="feedback-empty">
+              {{ searchQuery.trim() ? $t('noResultsFound') : $t('noFeedbackYet') }}
             </div>
             <div v-for="f in filteredFeedback" :key="f.id" class="feedback-table-row">
               <div class="cell date">
@@ -316,11 +318,11 @@ const getRatingDistribution = (ratings) => {
               </div>
               <div class="cell provider">
                 <div class="table-avatar" :class="{ 'has-image': f.customerProfilePicture }">
-                  <img v-if="f.customerProfilePicture" :src="f.customerProfilePicture" :alt="f.customer" class="avatar-image" />
-                  <span v-else>{{ f.customer ? f.customer.charAt(0).toUpperCase() : 'A' }}</span>
+                  <img v-if="f.customerProfilePicture" :src="f.customerProfilePicture" :alt="customerLabel(f.customer)" class="avatar-image" />
+                  <span v-else>{{ customerLabel(f.customer).charAt(0).toUpperCase() }}</span>
                 </div>
                 <div>
-                  <div class="provider-name">{{ f.customer || 'Anonymous' }}</div>
+                  <div class="provider-name">{{ customerLabel(f.customer) }}</div>
                 </div>
               </div>
               <div class="cell vehicle-name">
@@ -457,8 +459,8 @@ const getRatingDistribution = (ratings) => {
     <div v-if="selected" class="modal-overlay" @click.self="closeReply">
       <div class="modal-content">
         <div class="modal-header">
-          <h2>The comment from  {{ selected.customer }}</h2>
-          <button class="close-btn" @click="closeReply">
+          <h2>{{ $t('commentFrom', { name: customerLabel(selected.customer) }) }}</h2>
+          <button class="close-btn" @click="closeReply" :aria-label="$t('close')">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="18" y1="6" x2="6" y2="18"></line>
               <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -481,6 +483,13 @@ const getRatingDistribution = (ratings) => {
 </template>
 
 <style scoped>
+.feedback-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: #64748b;
+  font-size: 0.9rem;
+}
+
 /* Page Header */
 .page-header {
   margin-bottom: 24px;
@@ -491,7 +500,7 @@ const getRatingDistribution = (ratings) => {
   font-weight: 700;
   color: #1e293b;
   margin: 0;
-  background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #2563eb 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -535,7 +544,7 @@ const getRatingDistribution = (ratings) => {
 
 .search-input:focus {
   outline: none;
-  border-color: #3b82f6;
+  border-color: #2563eb;
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
 }
 
@@ -591,7 +600,7 @@ const getRatingDistribution = (ratings) => {
 
 .tab-btn.active {
   color: #fff;
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #2563eb 100%);
   box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);
 }
 
@@ -643,15 +652,15 @@ const getRatingDistribution = (ratings) => {
 
 .stat-card.main-stat {
   background: #fff;
-  border: 2px solid #3b82f6;
+  border: 2px solid #2563eb;
 }
 
 .stat-card.border-green {
-  border: 2px solid #22c55e;
+  border: 2px solid #16a34a;
 }
 
 .stat-card.border-purple {
-  border: 2px solid #a855f7;
+  border: 2px solid #2563eb;
 }
 
 .stat-icon {
@@ -663,17 +672,17 @@ const getRatingDistribution = (ratings) => {
   justify-content: center;
   background: rgba(59, 130, 246, 0.1);
   border-radius: 10px;
-  color: #3b82f6;
+  color: #2563eb;
 }
 
 .stat-icon.secondary {
-  background: rgba(99, 102, 241, 0.1);
-  color: #6366f1;
+  background: rgba(37, 99, 235, 0.1);
+  color: #2563eb;
 }
 
 .stat-card.main-stat .stat-icon {
   background: rgba(59, 130, 246, 0.1);
-  color: #3b82f6;
+  color: #2563eb;
 }
 
 .stat-icon svg {
@@ -718,7 +727,7 @@ const getRatingDistribution = (ratings) => {
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #2563eb 100%);
   color: #fff;
   display: flex;
   align-items: center;
@@ -740,7 +749,7 @@ const getRatingDistribution = (ratings) => {
 }
 
 .feedback-card {
-  background: linear-gradient(180deg, #fefefe 0%, #eef2ff 100%);
+  background: linear-gradient(180deg, #fefefe 0%, #eff6ff 100%);
   border: none;
   border-radius: 20px;
   padding: 20px;
@@ -750,13 +759,13 @@ const getRatingDistribution = (ratings) => {
 .feedback-card-heading h2 {
   margin: 0;
   font-size: 1.15rem;
-  color: #111827;
+  color: #0f172a;
   font-weight: 700;
 }
 
 .feedback-card-heading p {
   margin: 6px 0 0;
-  color: #6b7280;
+  color: #64748b;
   font-size: 0.88rem;
 }
 
@@ -866,7 +875,7 @@ const getRatingDistribution = (ratings) => {
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: radial-gradient(circle at 30% 30%, #38bdf8, #6366f1);
+  background: radial-gradient(circle at 30% 30%, #38bdf8, #2563eb);
   color: #fff;
   display: flex;
   align-items: center;
@@ -925,11 +934,11 @@ const getRatingDistribution = (ratings) => {
 
 .rating-stars .star {
   font-size: 1rem;
-  color: #d1d5db;
+  color: #cbd5e1;
 }
 
 .rating-stars .star.filled {
-  color: #f59e0b;
+  color: #d97706;
 }
 
 .rating-pill {
@@ -973,13 +982,13 @@ const getRatingDistribution = (ratings) => {
 }
 
 .comment-icon:hover {
-  color: #111827;
+  color: #0f172a;
 }
 
 .table-action-btn {
   background: transparent;
   border: none;
-  color: #1f2937;
+  color: #1e293b;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -1111,7 +1120,7 @@ const getRatingDistribution = (ratings) => {
 
 .progress-fill {
   height: 100%;
-  background: linear-gradient(135deg, #facc15 0%, #f59e0b 100%);
+  background: linear-gradient(135deg, #facc15 0%, #d97706 100%);
   border-radius: 4px;
   transition: width 0.5s ease;
 }
@@ -1134,7 +1143,7 @@ const getRatingDistribution = (ratings) => {
 .reviews-title svg {
   width: 20px;
   height: 20px;
-  color: #3b82f6;
+  color: #2563eb;
 }
 
 .rating-item {
@@ -1206,7 +1215,7 @@ const getRatingDistribution = (ratings) => {
   width: 48px;
   height: 48px;
   border: 4px solid #e2e8f0;
-  border-top-color: #3b82f6;
+  border-top-color: #2563eb;
   border-radius: 50%;
   animation: spin 1s linear infinite;
 }
@@ -1312,7 +1321,7 @@ const getRatingDistribution = (ratings) => {
 
 .reply-form textarea:focus {
   outline: none;
-  border-color: #3b82f6;
+  border-color: #2563eb;
 }
 
 .modal-footer {
@@ -1345,7 +1354,7 @@ const getRatingDistribution = (ratings) => {
   padding: 12px 24px;
   border: none;
   border-radius: 12px;
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #2563eb 100%);
   color: #fff;
   font-size: 0.9375rem;
   font-weight: 600;

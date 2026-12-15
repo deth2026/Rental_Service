@@ -1,15 +1,19 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { useCssModule } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import userService from '@/services/userService.js'
+import { useToast } from '@/composables/useToast'
 import CommonFooter from '../../components/CommonFooter.vue'
 import UserNavbar from '@/components/UserNavbar.vue'
+import MobileCustomerLayout from '@/components/MobileCustomerLayout.vue'
 import '@/css/customer-responsive.css'
 
 const styles = useCssModule()
 const router = useRouter()
-const route = useRoute()
+const { t, locale } = useI18n()
+const globalToast = useToast()
 
 const mapUserToProfile = (user = {}) => {
     const createdAt = user.created_at || user.create_at || ''
@@ -67,10 +71,8 @@ const showPwd = ref({ current: false, newPwd: false, confirm: false })
 const loading = ref({ profile: false, password: false })
 const touched = ref({ newPassword: false })
 
-const toast = ref({ show: false, message: '', type: 'success' })
 const profileErrors = ref({ name: '', email: '', phone: '' })
 const passwordErrors = ref({ current_password: '', new_password: '', new_password_confirmation: '' })
-let toastTimer = null
 
 // ─── Computed ────────────────────────────────────────────────────────────
 const initials = computed(() => {
@@ -89,7 +91,6 @@ const avatarSrc = computed(() => {
     return null
 })
 
-const userDisplayName = computed(() => profile.value.name || 'Guest User')
 
 const pwdStrength = computed(() => {
     const p = passwordForm.value.new_password
@@ -101,102 +102,41 @@ const pwdStrength = computed(() => {
         /[0-9]/.test(p),
         /[^A-Za-z0-9]/.test(p),
     ].filter(Boolean).length
-    if (score <= 2) return { label: 'Weak', level: 'weak' }
-    if (score <= 4) return { label: 'Medium', level: 'medium' }
-    return { label: 'Strong', level: 'strong' }
+    if (score <= 2) return { label: t('strengthWeak'), level: 'weak' }
+    if (score <= 4) return { label: t('strengthMedium'), level: 'medium' }
+    return { label: t('strengthStrong'), level: 'strong' }
 })
 
 
-const heroRoleLabel = computed(() => profile.value.role || 'Member')
-const heroLocationLabel = computed(() => profile.value.location || profile.value.country || 'Location not set')
+const heroRoleLabel = computed(() => {
+    const role = String(profile.value.role || '').toLowerCase()
+    if (role === 'shop_owner') return t('shopOwner')
+    if (role === 'admin') return t('admin')
+    if (role) return t('customer')
+    return ''
+})
+const heroLocationLabel = computed(() => profile.value.location || profile.value.country || '')
 const heroJoinedLabel = computed(() => {
     const raw = profile.value.joined_at || profile.value.created_at
-    if (raw) {
-        const parsed = new Date(raw)
-        if (!Number.isNaN(parsed)) {
-            return `Joined ${parsed.toLocaleString('en-US', { month: 'long', year: 'numeric' })}`
-        }
-    }
-    return 'Joined date unavailable'
+    if (!raw) return ''
+    const parsed = new Date(raw)
+    if (Number.isNaN(parsed.getTime())) return ''
+    return t('joinedOn', {
+        date: parsed.toLocaleString(locale.value === 'kh' ? 'km-KH' : 'en-US', { month: 'long', year: 'numeric' }),
+    })
 })
-const heroTabs = ['Profile', 'Teams', 'Projects', 'Connections']
-const aboutItems = computed(() => [
-    { label: 'Full Name', value: profile.value.name || 'John Doe' },
-    { label: 'Status', value: 'Active' },
-    { label: 'Role', value: heroRoleLabel.value },
-    { label: 'Country', value: heroLocationLabel.value },
-    { label: 'Languages', value: profile.value.language || 'English' },
-])
 
+// Only real data; empty values show as "Not set".
 const contactItems = computed(() => [
-    { label: 'Contact', value: profile.value.phone || '(123) 456-7890' },
-    { label: 'Email', value: profile.value.email || 'john.doe@example.com' },
-    { label: 'Skype', value: profile.value.skype || 'john.doe' },
+    { key: 'phone', label: t('phoneNumber3'), value: profile.value.phone || '' },
+    { key: 'email', label: t('email'), value: profile.value.email || '' },
 ])
-
-const overviewMetrics = computed(() => [
-    { label: 'Tasks Completed', value: '13.5k' },
-    { label: 'Projects Completed', value: '146' },
-    { label: 'Connections', value: '897' },
-])
-
-const navItems = [
-    { label: 'Home', route: '/view_shop' },
-    { label: 'My Bookings', route: '/my-bookings' },
-    { label: 'Profile', route: '/user/profile' },
-]
-
-const activeNavLabel = computed(() => {
-    const currentPath = route.path
-    const matched = navItems.find((item) => item.route && currentPath.startsWith(item.route))
-    return matched?.label || 'Profile'
-})
-
-const timelineEvents = [
-    {
-        id: 1,
-        title: '12 Invoices have been paid',
-        description: 'Invoices have been paid to the company',
-        time: '12 min ago',
-        color: '#16a34a',
-    },
-    {
-        id: 2,
-        title: 'Client Meeting',
-        description: 'Project meeting with John @10:15am',
-        time: '45 min ago',
-        color: '#4f46e5',
-    },
-    {
-        id: 3,
-        title: 'Create a new project for client',
-        description: '6 team members in a project',
-        time: '2 days ago',
-        color: '#ea580c',
-    },
-]
-
-const connectionList = [
-    { name: 'Cecilia Payne', info: '45 Connections', color: '#a855f7', initials: 'CP' },
-    { name: 'Curtis Fletcher', info: '1.32K Connections', color: '#3b82f6', initials: 'CF' },
-    { name: 'Alice Stone', info: '125 Connections', color: '#ef4444', initials: 'AS' },
-    { name: 'Darrell Barnes', info: '456 Connections', color: '#f97316', initials: 'DB' },
-    { name: 'Eugenia Moore', info: '1.2K Connections', color: '#0891b2', initials: 'EM' },
-]
-
-const teamList = [
-    { name: 'React Developers', members: '72', label: 'Developer', badgeKey: 'developer' },
-    { name: 'Support Team', members: '122', label: 'Support', badgeKey: 'support' },
-    { name: 'UI Designers', members: '7', label: 'Designer', badgeKey: 'designer' },
-    { name: 'Vue.js Developers', members: '289', label: 'Developer', badgeKey: 'developer' },
-    { name: 'Digital Marketing', members: '24', label: 'Marketing', badgeKey: 'marketing' },
-];
 
 // ─── Toast ───────────────────────────────────────────────────────────────
 function showToast(message, type = 'success') {
-    clearTimeout(toastTimer)
-    toast.value = { show: true, message, type }
-    toastTimer = setTimeout(() => { toast.value.show = false }, 4000)
+    if (type === 'success') globalToast.success(message)
+    else if (type === 'info') globalToast.info(message)
+    else globalToast.error(message)
 }
 
 // ─── Profile picture ─────────────────────────────────────────────────────
@@ -209,7 +149,7 @@ function handleFileChange(event) {
     const file = event.target.files[0]
     if (!file) return
     if (file.size > MAX_AVATAR_SIZE) {
-        showToast('Image must be less than 5 MB.', 'danger')
+        showToast(t('imageTooLarge'), 'danger')
         event.target.value = ''
         return
     }
@@ -225,7 +165,7 @@ function handleFileChange(event) {
 async function fetchProfile() {
     const userId = getUserId()
     if (!userId) {
-        showToast('Please login first.', 'danger')
+        showToast(t('pleaseSignInFirst'), 'danger')
         return
     }
     try {
@@ -247,7 +187,7 @@ async function fetchProfile() {
             profile_picture: mappedProfile.profile_picture,
         }
     } catch {
-        showToast('Could not load profile data.', 'danger')
+        showToast(t('loadProfileFailed'), 'danger')
     }
 }
 
@@ -265,37 +205,42 @@ function validateProfile() {
 
     // If nothing changed, no validation needed
     if (!hasNameChange && !hasEmailChange && !hasPhoneChange && !hasFileChange) {
-        showToast('No changes detected.', 'info')
-        return 'No changes detected.'
+        return t('noChangesDetected')
     }
     
     // Validate name only if it was changed
     if (hasNameChange && !profile.value.name.trim()) {
-        profileErrors.value.name = 'Full name cannot be empty when changed.'
+        profileErrors.value.name = t('fullNameRequired')
         hasError = true
     }
     
     // Validate email only if it was changed
     if (hasEmailChange) {
         if (!profile.value.email.trim()) {
-            profileErrors.value.email = 'Email address cannot be empty when changed.'
+            profileErrors.value.email = t('emailRequired')
             hasError = true
         } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(profile.value.email)) {
-            profileErrors.value.email = 'Please enter a valid email address.'
+            profileErrors.value.email = t('emailInvalid')
             hasError = true
         }
     }
     
-    return hasError ? 'Please fix the errors above.' : null
+    if (hasPhoneChange && (profile.value.phone || '').trim() &&
+        !/^\+?[\d\-()]{7,15}$/.test(String(profile.value.phone).replace(/\s/g, ''))) {
+        profileErrors.value.phone = t('phoneInvalid')
+        hasError = true
+    }
+
+    return hasError ? t('pleaseFixErrorsBelowToContinue') : null
 }
 
 async function saveProfile() {
     const err = validateProfile()
-    if (err) { showToast(err, 'danger'); return }
+    if (err) { showToast(err, err === t('noChangesDetected') ? 'info' : 'danger'); return }
 
     const userId = getUserId()
     if (!userId) {
-        showToast('Please login first.', 'danger')
+        showToast(t('pleaseSignInFirst'), 'danger')
         return
     }
 
@@ -347,9 +292,9 @@ async function saveProfile() {
         
         profileFile.value = null
         avatarPreview.value = null
-        showToast('Profile updated successfully!', 'success')
+        showToast(t('profileUpdated'), 'success')
     } catch (e) {
-        showToast(e.response?.data?.message || 'Failed to update profile.', 'danger')
+        showToast(e.response?.data?.message || t('profileUpdateFailed'), 'danger')
     } finally {
         loading.value.profile = false
     }
@@ -360,41 +305,30 @@ function validatePassword() {
     const p = passwordForm.value
     passwordErrors.value = { current_password: '', new_password: '', new_password_confirmation: '' }
     let hasError = false
-    
+
     if (!p.current_password) {
-        passwordErrors.value.current_password = 'Current password is required.'
+        passwordErrors.value.current_password = t('currentPasswordRequired')
         hasError = true
     }
+    // Same rule as the server: 8+ chars, upper & lower case, number, symbol.
     if (!p.new_password) {
-        passwordErrors.value.new_password = 'New password is required.'
+        passwordErrors.value.new_password = t('passwordRequired')
         hasError = true
-    } else {
-        if (p.new_password.length < 8) {
-            passwordErrors.value.new_password = 'Password must be at least 8 characters.'
-            hasError = true
-        }
-        if (!/[A-Z]/.test(p.new_password)) {
-            passwordErrors.value.new_password = (passwordErrors.value.new_password ? passwordErrors.value.new_password + ' ' : '') + 'Must include uppercase letter.'
-            hasError = true
-        }
-        if (!/[a-z]/.test(p.new_password)) {
-            passwordErrors.value.new_password = (passwordErrors.value.new_password ? passwordErrors.value.new_password + ' ' : '') + 'Must include lowercase letter.'
-            hasError = true
-        }
-        if (!/[0-9]/.test(p.new_password)) {
-            passwordErrors.value.new_password = (passwordErrors.value.new_password ? passwordErrors.value.new_password + ' ' : '') + 'Must include number.'
-            hasError = true
-        }
-        if (!/[^A-Za-z0-9]/.test(p.new_password)) {
-            passwordErrors.value.new_password = (passwordErrors.value.new_password ? passwordErrors.value.new_password + ' ' : '') + 'Must include special character.'
-            hasError = true
-        }
+    } else if (
+        p.new_password.length < 8 ||
+        !/[A-Z]/.test(p.new_password) ||
+        !/[a-z]/.test(p.new_password) ||
+        !/[0-9]/.test(p.new_password) ||
+        !/[^A-Za-z0-9]/.test(p.new_password)
+    ) {
+        passwordErrors.value.new_password = t('passwordRuleError')
+        hasError = true
     }
     if (p.new_password !== p.new_password_confirmation) {
-        passwordErrors.value.new_password_confirmation = 'New passwords do not match.'
+        passwordErrors.value.new_password_confirmation = t('passwordsDoNotMatch')
         hasError = true
     }
-    return hasError ? 'Please fix the errors above.' : null
+    return hasError ? t('pleaseFixErrorsBelowToContinue') : null
 }
 
 async function changePassword() {
@@ -403,10 +337,9 @@ async function changePassword() {
 
     const userId = getUserId()
     if (!userId) {
-        showToast('Please login first.', 'danger')
+        showToast(t('pleaseSignInFirst'), 'danger')
         return
     }
-
 
     loading.value.password = true
     try {
@@ -415,10 +348,10 @@ async function changePassword() {
             new_password: passwordForm.value.new_password,
             new_password_confirmation: passwordForm.value.new_password_confirmation,
         })
-        showToast('Password changed successfully!', 'success')
+        showToast(t('passwordChanged'), 'success')
         passwordForm.value = { current_password: '', new_password: '', new_password_confirmation: '' }
     } catch (e) {
-        showToast(e.response?.data?.message || 'Failed to change password.', 'danger')
+        showToast(e.response?.data?.message || t('passwordChangeFailed'), 'danger')
     } finally {
         loading.value.password = false
     }
@@ -440,56 +373,20 @@ const handleBack = () => {
   }
 }
 
-const openProfile = () => {
-    router.push('/user/profile')
-}
-
 onMounted(fetchProfile)
 </script>
 <template>
+    <MobileCustomerLayout :title="$t('navProfile')" :show-back="false">
     <div class="settings-page-root">
-        <UserNavbar
-            :nav-items="navItems"
-            :active-label="activeNavLabel"
-            :show-fallback-message="true"
-            @logout-request="handleLogout"
-        />
+        <UserNavbar :show-fallback-message="false" @logout-request="handleLogout" />
         <!-- Back Button -->
         <div class="settings-back-bar">
-            <button class="btn-back-top" @click="handleBack">
-                <i class="fa-solid fa-arrow-left"></i>
+            <button class="btn-back-top" type="button" @click="handleBack">
+                <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
                 <span>{{ $t('back') }}</span>
             </button>
         </div>
         <div :class="styles['page']">
-        <transition name="slide-right">
-            <div
-                v-if="toast.show"
-                :class="[
-                    styles['toast'],
-                    toast.type === 'success'
-                        ? styles['toast--success']
-                        : toast.type === 'info'
-                            ? styles['toast--info']
-                            : styles['toast--danger']
-                ]"
-            >
-                <svg v-if="toast.type === 'success'" :class="styles['toast__icon']" viewBox="0 0 24 24" fill="none"
-                    stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                    <polyline points="22 4 12 14.01 9 11.01" />
-                </svg>
-                <svg v-else :class="styles['toast__icon']" viewBox="0 0 24 24" fill="none"
-                    stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="12" y1="8" x2="12" y2="12" />
-                    <line x1="12" y1="16" x2="12.01" y2="16" />
-                </svg>
-                <span :class="styles['toast__msg']">{{ toast.message }}</span>
-            </div>
-        </transition>
-
-
         <section :class="styles['hero']">
             <div :class="styles['hero-stripes']">
                 <span v-for="stripe in 5" :key="stripe" :class="styles['hero-stripe']"></span>
@@ -503,8 +400,9 @@ onMounted(fetchProfile)
                 @keydown.enter="triggerFileInput"
                 @keydown.space.prevent="triggerFileInput"
                 :aria-busy="loading.profile"
+                :aria-label="$t('changeProfilePhoto')"
             >
-                <img v-if="avatarSrc" :src="avatarSrc" :class="styles['hero-avatar__img']" alt="Profile photo" />
+                <img v-if="avatarSrc" :src="avatarSrc" :class="styles['hero-avatar__img']" :alt="$t('profilePhoto')" />
                 <span v-else :class="styles['hero-avatar__initials']">{{ initials }}</span>
                 <div :class="styles['hero-avatar__overlay']">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -519,121 +417,30 @@ onMounted(fetchProfile)
                 </div>
             </div>
                 <div :class="styles['hero-text']">
-                    <h1 :class="styles['hero-name']">{{ profile.name || 'John Doe' }}</h1>
-                    <p :class="styles['hero-role']">{{ heroRoleLabel }}</p>
-                    <div :class="styles['hero-meta']">
-                        <span>{{ heroLocationLabel }}</span>
-                        <span>•</span>
-                        <span>{{ heroJoinedLabel }}</span>
+                    <h1 :class="styles['hero-name']">{{ profile.name || $t('notSet') }}</h1>
+                    <p v-if="heroRoleLabel" :class="styles['hero-role']">{{ heroRoleLabel }}</p>
+                    <div v-if="heroLocationLabel || heroJoinedLabel" :class="styles['hero-meta']">
+                        <span v-if="heroLocationLabel">{{ heroLocationLabel }}</span>
+                        <span v-if="heroLocationLabel && heroJoinedLabel">•</span>
+                        <span v-if="heroJoinedLabel">{{ heroJoinedLabel }}</span>
                     </div>
                 </div>
-                <button type="button" :class="styles['status-btn']">
-                    <i class="fa-solid fa-user-check" aria-hidden="true"></i>{{ $t('connected') }}</button>
             </div>
             <input ref="fileInput" type="file" accept="image/jpeg,image/png,image/gif,image/webp"
                 style="display:none" @change="handleFileChange" />
         </section>
 
-        <!-- <nav :class="styles['tab-nav']">
-            <button v-for="tab in heroTabs" :key="tab" type="button" :class="[styles['tab'], tab === heroTabs[0] ? styles['tab--active'] : '']">
-                {{ tab }}
-            </button>
-        </nav> -->
-
-
         <div :class="styles['content-grid']">
             <div :class="styles['left-column']">
-                <!-- <div :class="styles['info-card']">
-                    <div :class="styles['card-header']">
-                        <p :class="styles['card-title']">{{ $t('about') }}</p>
-                        <p :class="styles['card-subtitle']">{{ $t('profileHighlights') }}</p>
-                    </div>
-                    <ul :class="styles['info-list']">
-                        <li v-for="item in aboutItems" :key="item.label">
-                            <span :class="styles['info-label']">{{ item.label }}</span>
-                            <span :class="styles['info-value']">{{ item.value }}</span>
-                        </li>
-                    </ul>
-                </div> -->
                 <div :class="styles['info-card']">
-                    <!-- <div :class="styles['card-header']">
-                        <p :class="styles['card-title']">{{ $t('contacts') }}</p>
-                        <p :class="styles['card-subtitle']">{{ $t('howToReachYou') }}</p>
-                    </div> -->
                     <ul :class="styles['info-list']">
-                        <li v-for="item in contactItems" :key="item.label">
+                        <li v-for="item in contactItems" :key="item.key">
                             <span :class="styles['info-label']">{{ item.label }}</span>
-                            <span :class="styles['info-value']">{{ item.value }}</span>
+                            <span :class="styles['info-value']">{{ item.value || $t('notSet') }}</span>
                         </li>
                     </ul>
                 </div>
-                <!-- <div :class="styles['info-card']">
-                    <div :class="styles['card-header']">
-                        <p :class="styles['card-title']">{{ $t('overview') }}</p>
-                        <p :class="styles['card-subtitle']">{{ $t('yourImpactInNumbers') }}</p>
-                    </div>
-                    <div :class="styles['overview-grid']">
-                        <div v-for="metric in overviewMetrics" :key="metric.label" :class="styles['overview-item']">
-                            <p :class="styles['overview-value']">{{ metric.value }}</p>
-                            <p :class="styles['overview-label']">{{ metric.label }}</p>
-                        </div>
-                    </div>
-                </div> -->
             </div>
-            <!-- <div :class="styles['right-column']">
-                <div :class="styles['activity-card']">
-                    <div :class="styles['card-header']">
-                        <p :class="styles['card-title']">{{ $t('activityTimeline') }}</p>
-                        <p :class="styles['card-subtitle']">{{ $t('latestUpdates') }}</p>
-                    </div>
-                    <div :class="styles['timeline']">
-                        <div v-for="event in timelineEvents" :key="event.id" :class="styles['timeline-event']">
-                            <div :class="styles['timeline-dot']" :style="{ background: event.color }"></div>
-                            <div :class="styles['timeline-content']">
-                                <p :class="styles['timeline-title']">{{ event.title }}</p>
-                                <p :class="styles['timeline-desc']">{{ event.description }}</p>
-                            </div>
-                            <span :class="styles['timeline-time']">{{ event.time }}</span>
-                        </div>
-                    </div>
-                </div>
-                <div :class="styles['activity-card']">
-                    <div :class="styles['card-header']">
-                        <p :class="styles['card-title']">{{ $t('connections') }}</p>
-                        <p :class="styles['card-subtitle']">{{ $t('yourNetwork') }}</p>
-                    </div>
-                    <div :class="styles['connections-list']">
-                        <div v-for="connection in connectionList" :key="connection.name" :class="styles['connection-item']">
-                            <div :class="styles['connection-avatar']" :style="{ background: connection.color }">
-                                {{ connection.initials }}
-                            </div>
-                            <div :class="styles['connection-details']">
-
-                                <span :class="styles['connection-name']">{{ connection.name }}</span>
-                                <span :class="styles['connection-info']">{{ connection.info }}</span>
-                            </div>
-                            <button type="button" :class="styles['connection-action']">
-                                <i class="fa-solid fa-user-plus" aria-hidden="true"></i>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-                <div :class="styles['activity-card']">
-                    <div :class="styles['card-header']">
-                        <p :class="styles['card-title']">{{ $t('teams') }}</p>
-                        <p :class="styles['card-subtitle']">{{ $t('groupsYouCollaborateWith') }}</p>
-                    </div>
-                    <div :class="styles['teams-list']">
-                        <div v-for="team in teamList" :key="team.name" :class="styles['team-item']">
-                            <div>
-                                <p :class="styles['team-name']">{{ team.name }}</p>
-                                <p :class="styles['team-members']">{{ team.members }} Members</p>
-                            </div>
-                            <span :class="[styles['badge'], styles[`badge--${team.badgeKey}`]]">{{ team.label }}</span>
-                        </div>
-                    </div>
-                </div>
-            </div> -->
         </div>
 
         <div :class="styles['forms-grid']">
@@ -654,7 +461,7 @@ onMounted(fetchProfile)
                                 <circle cx="12" cy="7" r="4" />
                             </svg>
                             <input v-model="profile.name" :class="[styles['input'], profileErrors.name && styles['input--error']]" type="text"
-                                placeholder="Enter your full name" autocomplete="name" />
+:placeholder="$t('fullName')" autocomplete="name" />
                         </div>
                         <p v-if="profileErrors.name" :class="styles['field-error']">{{ profileErrors.name }}</p>
                     </div>
@@ -667,7 +474,7 @@ onMounted(fetchProfile)
                                 <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
                             </svg>
                             <input v-model="profile.email" :class="[styles['input'], profileErrors.email && styles['input--error']]" type="email"
-                                placeholder="Enter your email address" autocomplete="email" />
+:placeholder="$t('emailAddress')" autocomplete="email" />
                         </div>
                         <p v-if="profileErrors.email" :class="styles['field-error']">{{ profileErrors.email }}</p>
                     </div>
@@ -680,9 +487,10 @@ onMounted(fetchProfile)
                                 <path
                                     d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 12a19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 3.77 1h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 8.91a16 16 0 0 0 5.91 5.91l.82-.91a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
                             </svg>
-                            <input v-model="profile.phone" :class="styles['input']" type="tel" placeholder="+1 (555) 123-4567"
+                            <input v-model="profile.phone" :class="[styles['input'], profileErrors.phone && styles['input--error']]" type="tel" placeholder="+855 12 345 678"
                                 autocomplete="tel" />
                         </div>
+                        <p v-if="profileErrors.phone" :class="styles['field-error']">{{ profileErrors.phone }}</p>
                     </div>
                 </div>
                 <button
@@ -696,7 +504,7 @@ onMounted(fetchProfile)
                         <polyline points="20 6 9 17 4 12" />
                     </svg>
                     <span :class="styles['spinner']" v-if="loading.profile"></span>
-                    {{ loading.profile ? 'Saving…' : 'Save Changes' }}
+                    {{ loading.profile ? $t('saving') : $t('saveChanges') }}
                 </button>
             </div>
             <div :class="styles['form-card']">
@@ -716,10 +524,10 @@ onMounted(fetchProfile)
                                 <path d="M7 11V7a5 5 0 0 1 10 0v4" />
                             </svg>
                             <input v-model="passwordForm.current_password" :class="[styles['input'], passwordErrors.current_password && styles['input--error']]"
-                                :type="showPwd.current ? 'text' : 'password'" placeholder="Enter current password"
+                                :type="showPwd.current ? 'text' : 'password'" :placeholder="$t('currentPassword')"
                                 autocomplete="current-password" />
                             <button :class="styles['eye-btn']" type="button" @click="showPwd.current = !showPwd.current"
-                                :aria-label="showPwd.current ? 'Hide' : 'Show'">
+                                :aria-label="showPwd.current ? $t('hidePassword') : $t('showPassword')">
                                 <svg v-if="showPwd.current" width="17" height="17" viewBox="0 0 24 24" fill="none"
                                     stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
@@ -745,10 +553,10 @@ onMounted(fetchProfile)
                                 <path d="M7 11V7a5 5 0 0 1 10 0v4" />
                             </svg>
                             <input v-model="passwordForm.new_password" :class="styles['input']"
-                                :type="showPwd.newPwd ? 'text' : 'password'" placeholder="Enter new password"
+                                :type="showPwd.newPwd ? 'text' : 'password'" :placeholder="$t('newPassword')"
                                 @blur="touched.newPassword = true" autocomplete="new-password" />
                             <button :class="styles['eye-btn']" type="button" @click="showPwd.newPwd = !showPwd.newPwd"
-                                :aria-label="showPwd.newPwd ? 'Hide' : 'Show'">
+                                :aria-label="showPwd.newPwd ? $t('hidePassword') : $t('showPassword')">
                                 <svg v-if="showPwd.newPwd" width="17" height="17" viewBox="0 0 24 24" fill="none"
                                     stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
@@ -774,7 +582,7 @@ onMounted(fetchProfile)
                                 pwdStrength.label }}</span>
                         </div>
 
-                        <p v-else-if="touched.newPassword" :class="styles['field-hint']">{{ $t('min8CharsUppercaseLowercaseNumberSpecialCharacter') }}</p>
+                        <p :class="styles['field-hint']">{{ $t('min8CharsUppercaseLowercaseNumberSpecialCharacter') }}</p>
                         <p v-if="passwordErrors.new_password" :class="styles['field-error']">{{ passwordErrors.new_password }}</p>
                     </div>
                     <div :class="styles['field-group']">
@@ -786,10 +594,10 @@ onMounted(fetchProfile)
                                 <path d="M7 11V7a5 5 0 0 1 10 0v4" />
                             </svg>
                             <input v-model="passwordForm.new_password_confirmation" :class="styles['input']"
-                                :type="showPwd.confirm ? 'text' : 'password'" placeholder="Confirm new password"
+                                :type="showPwd.confirm ? 'text' : 'password'" :placeholder="$t('confirmNewPassword')"
                                 autocomplete="new-password" />
                             <button :class="styles['eye-btn']" type="button" @click="showPwd.confirm = !showPwd.confirm"
-                                :aria-label="showPwd.confirm ? 'Hide' : 'Show'">
+                                :aria-label="showPwd.confirm ? $t('hidePassword') : $t('showPassword')">
                                 <svg v-if="showPwd.confirm" width="17" height="17" viewBox="0 0 24 24" fill="none"
                                     stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
@@ -809,7 +617,7 @@ onMounted(fetchProfile)
                 <button :class="[styles['btn-primary'], loading.password && styles['btn-primary--loading']]" type="button"
                     :disabled="loading.password" @click="changePassword">
                     <span :class="styles['spinner']" v-if="loading.password"></span>
-                    {{ loading.password ? 'Updating…' : 'Update Password' }}
+                    {{ loading.password ? $t('updating') : $t('updatePassword') }}
                 </button>
             </div>
         </div>
@@ -817,6 +625,7 @@ onMounted(fetchProfile)
         <!-- Common Footer -->
         <CommonFooter />
     </div>
+    </MobileCustomerLayout>
 </template>
 <style module>
 /* ─── Page Layout ──────────────────────────────────────────── */
@@ -881,6 +690,7 @@ onMounted(fetchProfile)
 .hero-stripes {
     display: flex;
     height: 160px;
+    background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 55%, #0ea5e9 100%);
 }
 
 .hero-stripe {
@@ -888,23 +698,23 @@ onMounted(fetchProfile)
 }
 
 .hero-stripe:nth-child(1) {
-    background: #33c2c8;
+    background: transparent;
 }
 
 .hero-stripe:nth-child(2) {
-    background: #9dddcf;
+    background: transparent;
 }
 
 .hero-stripe:nth-child(3) {
-    background: #f6d4c2;
+    background: transparent;
 }
 
 .hero-stripe:nth-child(4) {
-    background: #f8b4c4;
+    background: transparent;
 }
 
 .hero-stripe:nth-child(5) {
-    background: #ffd8d8;
+    background: transparent;
 }
 
 .hero-content {
@@ -927,7 +737,7 @@ onMounted(fetchProfile)
     place-items: center;
     font-size: 1.5rem;
     font-weight: 700;
-    color: #111827;
+    color: #0f172a;
     position: absolute;
     margin-bottom: 8%;
     cursor: pointer;
@@ -957,12 +767,12 @@ onMounted(fetchProfile)
     position: absolute;
     inset: 0;
     border-radius: 50%;
-    background: rgba(249, 115, 22, 0.16);
+    background: rgba(37, 99, 235, 0.16);
     display: grid;
     place-items: center;
     opacity: 0;
     transition: opacity 0.2s;
-    color: #f97316;
+    color: #2563eb;
 }
 
 .hero-avatar:hover .hero-avatar__overlay,
@@ -1003,13 +813,13 @@ onMounted(fetchProfile)
     margin: 0;
     font-size: 1.75rem;
     font-weight: 700;
-    color: #111827;
+    color: #0f172a;
 }
 
 .hero-role {
     margin: 0.1rem 0;
     font-size: 1rem;
-    color: #4b5563;
+    color: #475569;
     font-weight: 600;
 }
 
@@ -1018,7 +828,7 @@ onMounted(fetchProfile)
     align-items: center;
     gap: 6px;
     font-size: 0.9rem;
-    color: #6b7280;
+    color: #64748b;
 }
 
 
@@ -1053,12 +863,12 @@ onMounted(fetchProfile)
     padding: 10px 20px;
     border-radius: 12px;
     font-weight: 600;
-    color: #4b5563;
+    color: #475569;
     cursor: pointer;
 }
 
 .tab--active {
-    background: #eef2ff;
+    background: #eff6ff;
     color: #4338ca;
 }
 
@@ -1092,13 +902,13 @@ onMounted(fetchProfile)
     margin: 0;
     font-size: 1rem;
     font-weight: 700;
-    color: #111827;
+    color: #0f172a;
 }
 
 .card-subtitle {
     margin: 2px 0 0;
     font-size: 0.85rem;
-    color: #6b7280;
+    color: #64748b;
 }
 
 
@@ -1111,16 +921,22 @@ onMounted(fetchProfile)
     gap: 10px;
 }
 
+.info-list li {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
 .info-label {
     font-size: 0.78rem;
     text-transform: uppercase;
     letter-spacing: 0.08em;
-    color: #9ca3af;
+    color: #94a3b8;
 }
 
 .info-value {
     font-size: 1rem;
-    color: #111827;
+    color: #0f172a;
     font-weight: 600;
 }
 
@@ -1131,7 +947,7 @@ onMounted(fetchProfile)
 }
 
 .overview-item {
-    background: #f9fafb;
+    background: #f8fafc;
     border-radius: 14px;
     padding: 12px 14px;
 }
@@ -1140,13 +956,13 @@ onMounted(fetchProfile)
     margin: 0;
     font-size: 1.4rem;
     font-weight: 700;
-    color: #111827;
+    color: #0f172a;
 }
 
 .overview-label {
     margin: 4px 0 0;
     font-size: 0.8rem;
-    color: #6b7280;
+    color: #64748b;
 }
 
 .timeline {
@@ -1177,18 +993,18 @@ onMounted(fetchProfile)
 .timeline-title {
     margin: 0;
     font-weight: 600;
-    color: #111827;
+    color: #0f172a;
 }
 
 .timeline-desc {
     margin: 0;
     font-size: 0.85rem;
-    color: #6b7280;
+    color: #64748b;
 }
 
 .timeline-time {
     font-size: 0.75rem;
-    color: #9ca3af;
+    color: #94a3b8;
 }
 
 .connections-list {
@@ -1223,17 +1039,17 @@ onMounted(fetchProfile)
 
 .connection-name {
     font-weight: 600;
-    color: #111827;
+    color: #0f172a;
 }
 
 .connection-info {
     font-size: 0.78rem;
-    color: #6b7280;
+    color: #64748b;
 }
 
 .connection-action {
     border: none;
-    background: #eef2ff;
+    background: #eff6ff;
     color: #4338ca;
     width: 36px;
     height: 36px;
@@ -1254,7 +1070,7 @@ onMounted(fetchProfile)
     align-items: center;
     justify-content: space-between;
     padding: 10px 0;
-    border-bottom: 1px solid #e5e7eb;
+    border-bottom: 1px solid #e2e8f0;
 }
 
 .team-item:last-child {
@@ -1264,13 +1080,13 @@ onMounted(fetchProfile)
 .team-name {
     margin: 0;
     font-weight: 600;
-    color: #111827;
+    color: #0f172a;
 }
 
 .team-members {
     margin: 2px 0 0;
     font-size: 0.78rem;
-    color: #6b7280;
+    color: #64748b;
 }
 
 .badge {
@@ -1281,8 +1097,8 @@ onMounted(fetchProfile)
 }
 
 .badge--developer {
-    background: #ede9fe;
-    color: #7c3aed;
+    background: #eff6ff;
+    color: #2563eb;
 }
 
 .badge--support {
@@ -1321,13 +1137,13 @@ onMounted(fetchProfile)
     margin: 0;
     font-size: 1.1rem;
     font-weight: 700;
-    color: #111827;
+    color: #0f172a;
 }
 
 .form-card__sub {
     margin: 4px 0 0;
     font-size: 0.85rem;
-    color: #6b7280;
+    color: #64748b;
 }
 
 .form-card__content {
@@ -1343,12 +1159,12 @@ onMounted(fetchProfile)
     display: block;
     font-size: 0.84rem;
     font-weight: 600;
-    color: #4b5563;
+    color: #475569;
     margin-bottom: 6px;
 }
 
 .field-label--danger {
-    color: #dc2626;
+    color: #334155;
 }
 
 .input-wrap {
@@ -1358,7 +1174,7 @@ onMounted(fetchProfile)
     border-radius: 14px;
     padding: 10px 14px;
     background: #f8fafc;
-    border: 1px solid #e5e7eb;
+    border: 1px solid #e2e8f0;
 }
 
 .input-wrap:focus-within {
@@ -1379,7 +1195,7 @@ onMounted(fetchProfile)
     outline: none;
     background: transparent;
     font-size: 0.95rem;
-    color: #111827;
+    color: #0f172a;
 }
 
 .input::placeholder {
@@ -1398,7 +1214,7 @@ onMounted(fetchProfile)
 
 .field-hint {
     font-size: 0.78rem;
-    color: #6b7280;
+    color: #64748b;
     margin-top: 6px;
 }
 
@@ -1414,7 +1230,7 @@ onMounted(fetchProfile)
 }
 
 .eye-btn:hover {
-    color: #111827;
+    color: #0f172a;
 }
 
 .strength {
@@ -1433,7 +1249,7 @@ onMounted(fetchProfile)
     width: 32px;
     height: 4px;
     border-radius: 99px;
-    background: #e5e7eb;
+    background: #e2e8f0;
 }
 
 .strength__bar--weak {
@@ -1441,7 +1257,7 @@ onMounted(fetchProfile)
 }
 
 .strength__bar--medium {
-    background: #f97316;
+    background: #d97706;
 }
 
 .strength__bar--strong {
@@ -1458,7 +1274,7 @@ onMounted(fetchProfile)
 }
 
 .strength__label--medium {
-    color: #f97316;
+    color: #d97706;
 }
 
 .strength__label--strong {
@@ -1511,18 +1327,18 @@ onMounted(fetchProfile)
     display: flex;
     align-items: center;
     gap: 10px;
-    border: 1px solid #e5e7eb;
+    border: 1px solid #e2e8f0;
     font-weight: 600;
-    color: #111827;
+    color: #0f172a;
 }
 
 .toast--success {
-    border-color: #22c55e;
+    border-color: #16a34a;
     color: #16a34a;
 }
 
 .toast--danger {
-    border-color: #ef4444;
+    border-color: #dc2626;
     color: #b91c1c;
 }
 

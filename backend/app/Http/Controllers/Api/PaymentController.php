@@ -222,6 +222,12 @@ class PaymentController extends Controller
             return response()->json(['message' => 'Unauthorized to pay for this booking.'], 403);
         }
 
+        // A customer's own submission is "pending" until the shop confirms the money arrived.
+        if (!$this->isAdmin($user) && !$isShopOwner) {
+            $payload['payment_status'] = 'pending';
+            $payload['paid_at'] = null;
+        }
+
         $existingPayment = Payment::where('booking_id', $payload['booking_id'])->first();
         $payload['transaction_id'] = $this->resolveUniqueTransactionId(
             $payload['transaction_id'],

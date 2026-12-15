@@ -19,6 +19,7 @@ class Booking extends Model
         'start_date',
         'total_days',
         'rider_details',
+        'contact_phone',
         'daily_rate',
         'insurance_fee',
         'taxes_fee',

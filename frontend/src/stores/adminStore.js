@@ -2,16 +2,28 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import api, { shopApi } from '../services/api.js'
 
+// Single source of truth for which bookings count as revenue across the admin panel.
+// Pending and cancelled bookings never count.
+export const REVENUE_STATUSES = ['paid', 'confirmed', 'completed']
+export const isRevenueBooking = (booking) =>
+  REVENUE_STATUSES.includes(String(booking?.status || '').toLowerCase())
+
 export const useAdminStore = defineStore('admin', () => {
   // Stats refs
   const totals = ref({ totalUsers: 0, totalShops: 0, totalVehicles: 0, totalBookings: 0 })
-  const trends = ref({ users: 12, shops: 5, vehicles: 8, bookings: 15, revenue: 22 })
+  const trends = ref({ users: 0, shops: 0, vehicles: 0, bookings: 0, revenue: 0 })
+  // Raw 7-day window counts, so the UI can hide a trend chip when both windows are empty.
+  const trendWindows = ref({})
   const bookingGrossByDay = ref([])
   const paymentTotal = ref(0)
-  const paymentRecords = ref([])
   const vehicleTypeCounts = ref({ motorbike: 0, bicycle: 0, car: 0, other: 0 })
   const recentShops = ref([])
   
+  // Loading / error state
+  const isLoading = ref(false)
+  const loadError = ref('')
+  const hasLoaded = ref(false)
+
   // Data state
   const state = ref({ vehicles: [], shops: [], users: [], bookings: [], source: 'api' })
   
@@ -82,19 +94,28 @@ export const useAdminStore = defineStore('admin', () => {
       return // Use cached data
     }
 
+    isLoading.value = true
+    loadError.value = ''
     try {
       // Parallel fetch for speed using api instance
-      const [usersRes, shopsRes, vehiclesRes, bookingsRes, paymentsRes] = await Promise.allSettled([
+      const [usersRes, shopsRes, vehiclesRes, bookingsRes] = await Promise.allSettled([
         api.get('/users'),
         // Admin totals need every record, not just the first page.
         api.get('/shops', { params: { per_page: 500 } }),
         api.get('/vehicles', { params: { per_page: 500 } }),
-        api.get('/bookings', { params: { per_page: 500 } }),
-        api.get('/payments')
+        api.get('/bookings', { params: { per_page: 500 } })
       ])
 
+      const failed = [usersRes, shopsRes, vehiclesRes, bookingsRes].filter((r) => r.status === 'rejected')
+      if (failed.length) {
+        const first = failed[0].reason
+        loadError.value = first?.response?.data?.message || first?.message || 'Failed to load data'
+      }
+      // Keep previously loaded data for any request that failed instead of blanking it.
+      const prev = state.value
+
       // Batch state updates to minimize reactivity triggers
-      const nextState = { users: [], shops: [], vehicles: [], bookings: [], source: 'api' }
+      const nextState = { users: prev.users, shops: prev.shops, vehicles: prev.vehicles, bookings: prev.bookings, source: 'api' }
 
       if (usersRes.status === 'fulfilled') {
         const data = usersRes.value.data
@@ -111,12 +132,6 @@ export const useAdminStore = defineStore('admin', () => {
       if (bookingsRes.status === 'fulfilled') {
         const data = bookingsRes.value.data
         nextState.bookings = Array.isArray(data) ? data : (data.data || [])
-      }
-      if (paymentsRes.status === 'fulfilled') {
-        const data = paymentsRes.value.data
-        paymentRecords.value = Array.isArray(data) ? data : (data.data || [])
-      } else {
-        paymentRecords.value = []
       }
 
       // Normalize booking fields so all admin pages can read consistent values.
@@ -147,15 +162,13 @@ export const useAdminStore = defineStore('admin', () => {
       // Revenue Calculation (Last 7 Days) - Only count bookings with paid/completed status
       const today = new Date()
       const grossByDayMap = new Map()
-      const validStatuses = ['paid', 'completed', 'confirmed']
       for (let i = 0; i < 7; i++) {
         const d = new Date(today); d.setDate(d.getDate() - i)
         grossByDayMap.set(d.toISOString().split('T')[0], { val: 0, label: d.toLocaleDateString('en-US', { weekday: 'short' }) })
       }
 
       nextState.bookings.forEach(b => {
-        const status = String(b.status || '').toLowerCase()
-        if (validStatuses.includes(status)) {
+        if (isRevenueBooking(b)) {
           const bDate = String(b.start_date || b.created_at || '').split(' ')[0]
           if (grossByDayMap.has(bDate)) {
             const entry = grossByDayMap.get(bDate)
@@ -165,9 +178,9 @@ export const useAdminStore = defineStore('admin', () => {
       })
 
       // Dynamic trend tracking based on latest 7 days vs previous 7 days
-      const now = new Date()
-      const currentStart = new Date(now); currentStart.setDate(currentStart.getDate() - 6)
-      const previousStart = new Date(now); previousStart.setDate(previousStart.getDate() - 13)
+      const nowDate = new Date()
+      const currentStart = new Date(nowDate); currentStart.setDate(currentStart.getDate() - 6)
+      const previousStart = new Date(nowDate); previousStart.setDate(previousStart.getDate() - 13)
 
       const isCurrentWindow = (d) => d && d >= currentStart
       const isPreviousWindow = (d) => d && d >= previousStart && d < currentStart
@@ -185,16 +198,10 @@ export const useAdminStore = defineStore('admin', () => {
       const bookingsPrevious = nextState.bookings.filter((b) => isPreviousWindow(toDate(b.start_date || b.created_at))).length
 
       const revenueCurrent = nextState.bookings
-        .filter((b) => {
-          const status = String(b.status || '').toLowerCase()
-          return validStatuses.includes(status) && isCurrentWindow(toDate(b.start_date || b.created_at))
-        })
+        .filter((b) => isRevenueBooking(b) && isCurrentWindow(toDate(b.start_date || b.created_at)))
         .reduce((sum, b) => sum + toAmount(b), 0)
       const revenuePrevious = nextState.bookings
-        .filter((b) => {
-          const status = String(b.status || '').toLowerCase()
-          return validStatuses.includes(status) && isPreviousWindow(toDate(b.start_date || b.created_at))
-        })
+        .filter((b) => isRevenueBooking(b) && isPreviousWindow(toDate(b.start_date || b.created_at)))
         .reduce((sum, b) => sum + toAmount(b), 0)
 
       // Update refs once all processing is done
@@ -206,10 +213,7 @@ export const useAdminStore = defineStore('admin', () => {
         .reverse()
 
       paymentTotal.value = nextState.bookings
-        .filter(b => {
-          const status = String(b.status || '').toLowerCase()
-          return validStatuses.includes(status)
-        })
+        .filter(isRevenueBooking)
         .reduce((sum, b) => sum + toAmount(b), 0)
 
       trends.value = {
@@ -219,13 +223,32 @@ export const useAdminStore = defineStore('admin', () => {
         bookings: percentageTrend(bookingsCurrent, bookingsPrevious),
         revenue: percentageTrend(revenueCurrent, revenuePrevious)
       }
+      trendWindows.value = {
+        users: { current: usersCurrent, previous: usersPrevious },
+        shops: { current: shopsCurrent, previous: shopsPrevious },
+        vehicles: { current: vehiclesCurrent, previous: vehiclesPrevious },
+        bookings: { current: bookingsCurrent, previous: bookingsPrevious },
+        revenue: { current: revenueCurrent, previous: revenuePrevious }
+      }
 
       refreshRecentShops()
 
-      lastLoad.value = now
+      // Only cache a fully successful load so a retry actually refetches.
+      if (!failed.length) lastLoad.value = now
+      hasLoaded.value = true
     } catch (error) {
       console.error('Admin Store Load Error:', error)
+      loadError.value = error?.message || 'Failed to load data'
+    } finally {
+      isLoading.value = false
     }
+  }
+
+  // Whether a trend chip has anything meaningful to show.
+  const hasTrend = (key) => {
+    if (isLoading.value && !hasLoaded.value) return false
+    const w = trendWindows.value[key]
+    return !!w && (Number(w.current) > 0 || Number(w.previous) > 0)
   }
 
   const setShopStatus = async (shopId, status) => {
@@ -380,7 +403,7 @@ export const useAdminStore = defineStore('admin', () => {
   }
 
   return {
-    totals, trends, bookingGrossByDay, vehicleTypeCounts, paymentTotal,
+    totals, trends, trendWindows, hasTrend, isLoading, loadError, hasLoaded, toAmount, bookingGrossByDay, vehicleTypeCounts, paymentTotal,
     state, recentShops, formatted, load, setShopStatus, updateShop, addUser, updateUser, deleteUser, deleteShop, deleteVehicle, deleteBooking
   }
 })

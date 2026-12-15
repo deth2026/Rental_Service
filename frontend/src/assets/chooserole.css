@@ -55,7 +55,7 @@
 
 .role-card:hover {
   transform: translateY(-4px);
-  border-color: #3b82f6;
+  border-color: #2563eb;
   box-shadow: 0 10px 30px rgba(59, 130, 246, 0.15);
 }
 
@@ -76,12 +76,12 @@
 
 .user-icon {
   background: #dbeafe;
-  color: #3b82f6;
+  color: #2563eb;
 }
 
 .owner-icon {
   background: #dcfce7;
-  color: #22c55e;
+  color: #16a34a;
 }
 
 .admin-icon {

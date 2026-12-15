@@ -1,17 +1,13 @@
 <template>
+  <MobileCustomerLayout :title="$t('checkout')" :show-back="true">
   <div class="booking-checkout-page">
-    <UserNavbar
-      :nav-items="userNavItems"
-      :show-back-button="false"
-      :show-fallback-message="false"
-      @logout-request="handleLogout"
-    />
+    <UserNavbar :show-back-button="false" :show-fallback-message="false" />
 
     <div class="page-container">
       <!-- Back Button -->
       <div class="booking-back-bar">
-        <button class="btn-back-top" @click="goToShop">
-          <i class="fa-solid fa-arrow-left"></i>
+        <button class="btn-back-top" type="button" @click="goToShop">
+          <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
           <span>{{ $t('back') }}</span>
         </button>
       </div>
@@ -23,229 +19,222 @@
       </div>
 
       <p v-if="isLoading" class="page-subtitle">{{ $t('loadingVehicleDetails') }}</p>
-      <p v-else-if="loadingError" class="page-subtitle">{{ loadingError }}</p>
-      <p v-else class="page-subtitle">
-        {{ $t('completeBookingFor', { name: rental.title }) }}
-      </p>
 
-      <div class="card checkout-card-single">
-        <!-- Vehicle Summary -->
-        <div class="vehicle-summary-row">
-          <div class="vehicle-thumb">
-            <img :src="vehicleImage" :alt="vehicleName" />
-            <span class="vehicle-tag-sm">{{ vehicleTag }}</span>
-          </div>
-          <div class="vehicle-info">
-            <h2 class="item-title">{{ rental.title }}</h2>
-            <p class="item-location">{{ rental.location }}</p>
-            <div class="vehicle-meta">
-              <span>{{ rental.riders }}</span>
-              <span class="meta-dot">·</span>
-              <span>${{ rental.dailyRate.toFixed(2) }}/day</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Promo Code -->
-        <div class="section-block">
-          <div class="promo-input-group">
-            <input type="text" :placeholder="$t('promoCode')" v-model="promoCode" />
-            <button class="btn-promo" type="button" @click="applyPromoCode">
-              {{ appliedCoupon && promoCode === appliedCoupon.code ? $t('applied') : $t('apply') }}
-            </button>
-          </div>
-          <p v-if="promoFeedback" :class="['promo-feedback', `promo-feedback--${promoFeedbackType}`]">
-            {{ promoFeedback }}
-          </p>
-        </div>
-
-        <hr class="section-divider" />
-
-        <!-- Contact & Dates -->
-        <div class="section-block">
-          <div class="form-row">
-            <label>{{ $t('phoneNumber3') }}<span class="required">*</span></label>
-            <input type="tel" v-model="customerPhone" placeholder="012345678" required />
-          </div>
-          <label class="save-phone-check">
-            <input type="checkbox" v-model="savePhoneToProfile" />
-            <span class="check-box"><i class="fa-solid fa-check"></i></span>
-            <span>{{ $t('saveToMyProfile') }}</span>
-          </label>
-
-          <div class="date-row">
-            <div class="form-row date-field">
-              <label>{{ $t('pickUp') }}</label>
-              <input type="date" v-model="rental.startDate" :min="minDate" @change="validateDates" required />
-            </div>
-            <span class="date-arrow">→</span>
-            <div class="form-row date-field">
-              <label>{{ $t('dropOff') }}</label>
-              <input type="date" v-model="rental.endDate" :min="rental.startDate || minDate" @change="validateDates" required />
-            </div>
-          </div>
-          <p class="date-error" v-if="dateError">{{ dateError }}</p>
-        </div>
-
-        <hr class="section-divider" />
-
-        <!-- Pricing -->
-        <div class="section-block">
-          <div class="pricing-rows">
-            <div class="price-row">
-              <span>{{ $t('dailyRate') }} x {{ calculateDays() }} {{ $t('days') }}</span>
-              <span>${{ rental.subtotal.toFixed(2) }}</span>
-            </div>
-            <div class="insurance-toggle">
-              <label class="insurance-check">
-                <input type="checkbox" v-model="includeInsurance" />
-                <span class="check-box"><i class="fa-solid fa-check"></i></span>
-                {{ $t('includeInsurance') }}
-              </label>
-              <span>${{ insuranceAmount.toFixed(2) }}</span>
-            </div>
-            <div v-if="appliedCoupon && couponDiscount > 0" class="price-row coupon-row">
-              <span>{{ $t('coupon') }} ({{ appliedCoupon.code }})</span>
-              <span class="discount-amount">-${{ couponDiscount.toFixed(2) }}</span>
-            </div>
-          </div>
-          <div class="total-row">
-            <span>{{ $t('total3') }}</span>
-            <span class="total-amount">${{ totalAmount.toFixed(2) }}</span>
-          </div>
-        </div>
-
-        <hr class="section-divider" />
-
-        <!-- Payment Method -->
-        <div class="section-block">
-          <div class="payment-tabs-single segmented" role="tablist" :aria-label="$t('paymentMethod')">
-            <button class="tab segmented__btn" :class="{ active: method === 'qr' }" type="button" role="tab" :aria-selected="method === 'qr'" @click="method = 'qr'">{{ $t('qrCode') }}</button>
-            <button class="tab segmented__btn" :class="{ active: method === 'later' }" type="button" role="tab" :aria-selected="method === 'later'" @click="method = 'later'">{{ $t('payLater') }}</button>
-          </div>
-
-          <!-- Pay Later -->
-          <div v-if="method === 'later'" class="later-info">
-            <p class="info-text">{{ $t('payDirectlyAtTheShopWhenYouPickUpYourVehicle') }}</p>
-            <button type="button" class="btn-book" :disabled="!isFormValid || isSubmittingPayment" @click="handlePayment">
-              {{ isSubmittingPayment ? $t('processing') : $t('bookNow') }}
-            </button>
-          </div>
-
-          <!-- QR Code -->
-          <div v-if="method === 'qr'" class="qr-section">
-            <div v-if="!showQR" class="qr-start">
-              <div v-if="shopQrOptions.length" class="qr-shop-select">
-                <label>{{ $t('shopQr') }}</label>
-                <select v-model="selectedShopQrId">
-                  <option v-for="opt in shopQrOptions" :key="opt.id" :value="opt.id">{{ opt.label }}</option>
-                </select>
-              </div>
-              <button type="button" class="btn-generate-qr" :disabled="!isFormValid" @click="generateQRCode">{{ $t('generateQrCode') }}</button>
-            </div>
-            <div v-else class="qr-active">
-              <div class="qr-display">
-                <img v-if="qrCodeUrl" :src="qrCodeUrl" alt="QR Code" class="qr-img" />
-              </div>
-              <p class="qr-ref">{{ $t('ref') }}: {{ paymentId }}</p>
-              <ol class="qr-steps">
-                <li>{{ $t('openYourBankingApp') }}</li>
-                <li>{{ $t('scanTheQrCode') }}</li>
-                <li>{{ $t('confirmPayment') }}</li>
-              </ol>
-              <button type="button" class="btn-book" :disabled="isSubmittingPayment" @click="handlePayment">
-                {{ isSubmittingPayment ? $t('processing') : $t('confirmAndBook') }}
-              </button>
-            </div>
-          </div>
-          <div class="pci-footer">
-            <span class="pci-check">{{ $t('pciCompliant') }}</span>
-          </div>
+      <div v-else-if="loadingError" class="checkout-state card">
+        <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+        <p>{{ loadingError }}</p>
+        <div class="checkout-state__actions">
+          <button type="button" class="btn-book btn-book--inline" @click="loadVehicleDetail">{{ $t('retry') }}</button>
+          <button type="button" class="btn-back-top" @click="goToShop">{{ $t('goBack') }}</button>
         </div>
       </div>
+
+      <template v-else-if="vehicle">
+        <p class="page-subtitle">
+          {{ $t('completeBookingFor', { name: rental.title }) }}
+        </p>
+
+        <div class="card checkout-card-single">
+          <!-- Vehicle Summary -->
+          <div class="vehicle-summary-row">
+            <div class="vehicle-thumb">
+              <img :src="vehicleImage" :alt="rental.title" @error="onImageError" />
+              <span v-if="vehicleTag" class="vehicle-tag-sm">{{ vehicleTag }}</span>
+            </div>
+            <div class="vehicle-info">
+              <h2 class="item-title">{{ rental.title }}</h2>
+              <p v-if="shop?.name" class="item-location">{{ shop.name }}</p>
+              <p v-if="rental.location" class="item-location">{{ rental.location }}</p>
+              <div class="vehicle-meta">
+                <template v-if="rental.riders">
+                  <span>{{ rental.riders }}</span>
+                  <span class="meta-dot">·</span>
+                </template>
+                <span>${{ rental.dailyRate.toFixed(2) }}{{ $t('perDayShort') }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Promo Code -->
+          <div class="section-block">
+            <div class="promo-input-group">
+              <input type="text" :placeholder="$t('promoCode')" :aria-label="$t('promoCode')" v-model="promoCode" />
+              <button class="btn-promo" type="button" @click="applyPromoCode">
+                {{ appliedCoupon && promoCode === appliedCoupon.code ? $t('applied') : $t('apply') }}
+              </button>
+            </div>
+            <p v-if="promoFeedback" :class="['promo-feedback', `promo-feedback--${promoFeedbackType}`]">
+              {{ promoFeedback }}
+            </p>
+            <p v-if="appliedCoupon && couponDiscount === 0 && couponMinimum > 0" class="promo-feedback promo-feedback--error">
+              {{ $t('couponMinimumNotMet', { amount: couponMinimum.toFixed(2) }) }}
+            </p>
+          </div>
+
+          <hr class="section-divider" />
+
+          <!-- Contact & Dates -->
+          <div class="section-block">
+            <div class="form-row">
+              <label for="checkout-phone">{{ $t('phoneNumber3') }}<span class="required">*</span></label>
+              <input
+                id="checkout-phone"
+                type="tel"
+                v-model="customerPhone"
+                placeholder="+855 12 345 678"
+                autocomplete="tel"
+                :aria-invalid="phoneError ? 'true' : 'false'"
+                @input="phoneError = ''"
+                required
+              />
+              <p v-if="phoneError" class="date-error field-error">{{ phoneError }}</p>
+            </div>
+            <label class="save-phone-check">
+              <input type="checkbox" v-model="savePhoneToProfile" />
+              <span class="check-box"><i class="fa-solid fa-check" aria-hidden="true"></i></span>
+              <span>{{ $t('saveToMyProfile') }}</span>
+            </label>
+
+            <div class="date-row">
+              <div class="form-row date-field">
+                <label for="checkout-start">{{ $t('pickUp') }}</label>
+                <input id="checkout-start" type="date" v-model="rental.startDate" :min="minDate" @change="validateDates" required />
+              </div>
+              <span class="date-arrow" aria-hidden="true">→</span>
+              <div class="form-row date-field">
+                <label for="checkout-end">{{ $t('dropOff') }}</label>
+                <input id="checkout-end" type="date" v-model="rental.endDate" :min="minEndDate" @change="validateDates" required />
+              </div>
+            </div>
+            <p class="date-error" v-if="dateError">{{ dateError }}</p>
+          </div>
+
+          <hr class="section-divider" />
+
+          <!-- Pricing -->
+          <div class="section-block">
+            <div class="pricing-rows">
+              <div class="price-row">
+                <span>{{ $t('dailyRate') }} × {{ $t('dayCount', rentalDays) }}</span>
+                <span>${{ subtotal.toFixed(2) }}</span>
+              </div>
+              <div v-if="vehicleInsurance > 0" class="insurance-toggle">
+                <label class="insurance-check">
+                  <input type="checkbox" v-model="includeInsurance" />
+                  <span class="check-box"><i class="fa-solid fa-check" aria-hidden="true"></i></span>
+                  {{ $t('insurancePerBooking') }}
+                </label>
+                <span>${{ insuranceAmount.toFixed(2) }}</span>
+              </div>
+              <div v-if="taxesAmount > 0" class="price-row">
+                <span>{{ $t('taxesFee') }}</span>
+                <span>${{ taxesAmount.toFixed(2) }}</span>
+              </div>
+              <div v-if="appliedCoupon && couponDiscount > 0" class="price-row coupon-row">
+                <span>{{ $t('coupon') }} ({{ appliedCoupon.code }})</span>
+                <span class="discount-amount">-${{ couponDiscount.toFixed(2) }}</span>
+              </div>
+            </div>
+            <div class="total-row">
+              <span>{{ $t('total3') }}</span>
+              <span class="total-amount">${{ totalAmount.toFixed(2) }}</span>
+            </div>
+          </div>
+
+          <hr class="section-divider" />
+
+          <!-- Payment Method -->
+          <div class="section-block">
+            <div
+              v-if="shopQrUrl"
+              class="payment-tabs-single segmented"
+              role="tablist"
+              :aria-label="$t('paymentMethod')"
+            >
+              <button class="tab segmented__btn" :class="{ active: method === 'qr' }" type="button" role="tab" :aria-selected="method === 'qr'" @click="method = 'qr'">{{ $t('payAbaKhqr') }}</button>
+              <button class="tab segmented__btn" :class="{ active: method === 'later' }" type="button" role="tab" :aria-selected="method === 'later'" @click="method = 'later'">{{ $t('payAtPickup') }}</button>
+            </div>
+
+            <!-- QR (the shop's own payment QR) -->
+            <div v-if="method === 'qr' && shopQrUrl" class="qr-section">
+              <div class="qr-display">
+                <img :src="shopQrUrl" :alt="$t('shopPaymentQrAlt', { shop: shop?.name || '' })" class="qr-img qr-img--shop" />
+              </div>
+              <p class="qr-amount">{{ $t('amountToPay') }}: <strong>${{ totalAmount.toFixed(2) }}</strong></p>
+              <p class="info-text">{{ $t('qrPayInstructions') }}</p>
+            </div>
+
+            <!-- Pay at shop -->
+            <div v-else class="later-info">
+              <p v-if="!shopQrUrl" class="info-text">{{ $t('shopHasNoQr') }}</p>
+              <p v-else class="info-text">{{ $t('payDirectlyAtTheShopWhenYouPickUpYourVehicle') }}</p>
+            </div>
+
+            <p v-if="submitError" class="date-error submit-error" role="alert">{{ submitError }}</p>
+
+            <button type="button" class="btn-book" :disabled="!isFormValid || isSubmittingPayment" @click="handlePayment">
+              {{ isSubmittingPayment ? $t('bookingInProgress') : $t('confirmBooking') }}
+            </button>
+          </div>
+        </div>
+      </template>
     </div>
 
     <div
-      v-if="showSuccessModal"
+      v-if="showSuccessModal && confirmed"
       class="success-modal-overlay"
-      @click="returnToShopViewAfterSuccess"
+      @click="goToMyBookings"
     >
-      <div class="success-modal receipt-modal" @click.stop>
+      <div class="success-modal receipt-modal" role="dialog" aria-modal="true" @click.stop>
         <div class="simple-success-header">
           <div class="success-check-icon">
-            <i class="fas fa-check-circle"></i>
+            <i class="fas fa-check-circle" aria-hidden="true"></i>
           </div>
-          <h2 class="success-title">{{ $t('successfullyBooked') }}</h2>
+          <h2 class="success-title">{{ $t('bookingRequestSent') }}</h2>
+          <p class="success-note">
+            {{ confirmed.method === 'qr' ? $t('bookingSuccessQrNote') : $t('bookingSuccessLaterNote') }}
+          </p>
         </div>
 
         <div class="receipt-preview-container">
-          <ReceiptCard
-            :booking-id="bookingId"
-            :total-amount="totalAmount"
-            :subtotal="rental.subtotal"
-            :insurance="insuranceAmount"
-            :discount="couponDiscount"
-            :daily-rate="rental.dailyRate"
-            :total-days="calculateDays()"
-            :rider-count="riderCount"
-            :date-time="transactionDateTime"
-            :owner-name="shopOwnerName"
-            :customer-phone="customerPhone"
-            :vehicle-name="rental.title"
-            :plate-number="vehiclePlateNumber"
-            :address="rental.location"
-            :payment-method="method"
-            :payment-status="method === 'later' ? 'pending' : 'paid'"
-          />
+          <ReceiptCard v-bind="receiptProps" />
         </div>
 
         <!-- Hidden wrapper for printing -->
         <div id="receipt-wrapper" style="display: none;">
-          <ReceiptCard
-            :booking-id="bookingId"
-            :total-amount="totalAmount"
-            :subtotal="rental.subtotal"
-            :insurance="insuranceAmount"
-            :discount="couponDiscount"
-            :daily-rate="rental.dailyRate"
-            :total-days="calculateDays()"
-            :rider-count="riderCount"
-            :date-time="transactionDateTime"
-            :owner-name="shopOwnerName"
-            :customer-phone="customerPhone"
-            :vehicle-name="rental.title"
-            :plate-number="vehiclePlateNumber"
-            :address="rental.location"
-            :payment-method="method"
-            :payment-status="method === 'later' ? 'pending' : 'paid'"
-          />
+          <ReceiptCard v-bind="receiptProps" />
         </div>
 
         <div class="modal-actions">
           <button class="btn-download" type="button" @click="downloadReceipt">
-            <i class="fas fa-download"></i>{{ $t('downloadReceipt') }}</button>
-          <button class="btn-close" type="button" @click="returnToShopViewAfterSuccess">{{ $t('returnToShop') }}</button>
+            <i class="fas fa-download" aria-hidden="true"></i>{{ $t('downloadReceipt') }}</button>
+          <button class="btn-close" type="button" @click="goToMyBookings">{{ $t('viewMyBookings') }}</button>
         </div>
       </div>
     </div>
     <CommonFooter />
   </div>
+  </MobileCustomerLayout>
 </template>
 
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useRouter, useRoute } from "vue-router";
-import api, { couponApi } from "@/services/api";
+import { useI18n } from "vue-i18n";
+import api, { couponApi, shopApi } from "@/services/api";
 import { userService } from "../../services/database.js";
+import { useToast } from "@/composables/useToast";
 import CommonFooter from '../../components/CommonFooter.vue';
 import UserNavbar from '@/components/UserNavbar.vue';
 import ReceiptCard from '@/components/ReceiptCard.vue';
+import MobileCustomerLayout from '@/components/MobileCustomerLayout.vue';
 import "../../assets/user/booking.css";
 
-// Navigation
 const router = useRouter();
 const route = useRoute();
+const { t, locale } = useI18n();
+const toast = useToast();
 
 const goToShop = () => {
   if (window.history.length > 1) {
@@ -255,53 +244,61 @@ const goToShop = () => {
   }
 }
 
-const userNavItems = [
-  { label: "Home", route: "/view_shop" },
-  { label: "My Bookings", route: "/my-bookings" },
-  { label: "Profile", route: "/user/profile" },
-];
+// ── Helpers ─────────────────────────────────────────────────────────────
 
-const handleLogout = async () => {
-  await userService.logout();
-  router.push('/login');
+// Local (Cambodia) calendar date as YYYY-MM-DD; toISOString() would shift to UTC.
+const toLocalYmd = (date) => {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 };
+const parseYmd = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ""))) return null;
+  const [y, m, d] = String(value).split("-").map(Number);
+  const date = new Date(y, m - 1, d);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
+const addDays = (ymd, days) => {
+  const date = parseYmd(ymd) || new Date();
+  date.setDate(date.getDate() + days);
+  return toLocalYmd(date);
+};
+const firstQuery = (value) => (Array.isArray(value) ? value[0] : value);
+
+const PLACEHOLDER_IMAGE =
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="#f1f5f9"/><g fill="none" stroke="#94a3b8" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"><circle cx="130" cy="190" r="38"/><circle cx="270" cy="190" r="38"/><path d="M130 190l45-70h50l45 70M175 120h-25M225 120l20-25h25"/></g></svg>'
+  );
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || `${window.location.origin}/api`;
 const API_ROOT = API_BASE_URL.replace(/\/api\/?$/, "");
-const fallbackImageByType = {
-  motorbike: "https://i.pinimg.com/1200x/61/68/42/61684256edbd26664520bdfcf379c762.jpg",
-  bicycle: "https://i.pinimg.com/1200x/2c/90/78/2c9078d8032d2e4ae3e737684317f814.jpg",
-  car: "https://i.pinimg.com/1200x/d9/9e/06/d99e06bd9dd77fb2581170af2063b3b5.jpg",
+
+const resolveStorageUrl = (value) => {
+  const raw = String(value || "").trim();
+  if (!raw) return "";
+  if (/^(https?:\/\/|data:|blob:)/i.test(raw)) return raw;
+  const normalized = raw.replace(/^\/+/, "");
+  if (normalized.startsWith("storage/")) return `${API_ROOT}/${normalized}`;
+  return `${API_ROOT}/storage/${normalized}`;
 };
 
-const vehicle = ref(null);
-const shopsById = ref({});
-const isLoading = ref(false);
-const loadingError = ref("");
-const showReceiptView = ref(false);
-const vehicleId = computed(() => {
-  const value = Number(route.params.id);
-  return Number.isFinite(value) && value > 0 ? value : null;
-});
+const getVehicleName = (item) =>
+  item ? item.name || [item.brand, item.model].filter(Boolean).join(" ") : "";
 
-const getVehicleName = (item) => (item ? `${item.brand} ${item.model}` : "");
 const getVehicleImage = (item) => {
-  // First check for full URL (provided by backend accessor)
-  if (item?.image_url_full) {
-    return item.image_url_full
+  if (item?.image_url_full) return item.image_url_full;
+  if (Array.isArray(item?.photo_urls) && item.photo_urls.length > 0) {
+    return resolveStorageUrl(item.photo_urls[0]);
   }
-  // Check photo_urls array
-  if (item?.photo_urls && Array.isArray(item.photo_urls) && item.photo_urls.length > 0) {
-    return item.photo_urls[0]
+  return resolveStorageUrl(item?.image_url) || PLACEHOLDER_IMAGE;
+};
+
+const onImageError = (event) => {
+  if (event?.target && event.target.src !== PLACEHOLDER_IMAGE) {
+    event.target.src = PLACEHOLDER_IMAGE;
   }
-  const image = item?.image_url ? String(item.image_url).trim() : "";
-  if (image) {
-    if (image.startsWith("http://") || image.startsWith("https://")) return image;
-    if (image.startsWith("/")) return `${API_ROOT}${image}`;
-    return `${API_ROOT}/storage/${image.replace(/^storage\//, "")}`;
-  }
-  const normalizedType = String(item?.type || "").toLowerCase();
-  return fallbackImageByType[normalizedType] || fallbackImageByType.motorbike;
 };
 
 const stripMapLinks = (value) => {
@@ -313,98 +310,61 @@ const stripMapLinks = (value) => {
     .trim();
 };
 
-const getShopLocation = (shop) => {
-  const raw = shop?.address || shop?.name || "Unknown Shop";
-  const cleaned = stripMapLinks(raw);
-  if (cleaned) return cleaned;
-  return shop?.name || "Unknown Shop";
-};
+// ── State ───────────────────────────────────────────────────────────────
 
-const resolveShopQrUrl = (shop) => {
-  const raw = String(shop?.qr_url_full || shop?.qr_url || "").trim();
-  if (!raw) return "";
-  if (/^(https?:\/\/|data:|blob:)/i.test(raw)) return raw;
-  const normalized = raw.replace(/^\/+/, "");
-  if (normalized.startsWith("storage/")) {
-    return `${API_ROOT}/${normalized}`;
-  }
-  return `${API_ROOT}/storage/${normalized.replace(/^storage\//, "")}`;
-};
+const vehicle = ref(null);
+const shop = ref(null);
+const isLoading = ref(false);
+const loadingError = ref("");
 
-const shopQrOptions = computed(() =>
-  Object.values(shopsById.value)
-    .map((shop) => {
-      const url = resolveShopQrUrl(shop);
-      if (!url) return null;
-      return {
-        id: shop.id,
-        label: shop.name || `Shop #${shop.id}`,
-        ownerName: shop?.owner?.name || "",
-        qrUrl: url,
-      };
-    })
-    .filter(Boolean)
-);
-
-const selectedShopQrOption = computed(() => {
-  return (
-    shopQrOptions.value.find((option) => option.id === selectedShopQrId.value) ||
-    null
-  );
+const vehicleId = computed(() => {
+  const value = Number(route.params.id);
+  return Number.isFinite(value) && value > 0 ? value : null;
 });
 
-const selectedShopQrUrl = computed(() => selectedShopQrOption.value?.qrUrl || "");
+const method = ref("later");
+const promoCode = ref("");
+const appliedCoupon = ref(null);
+const promoFeedback = ref("");
+const promoFeedbackType = ref("success");
+const showSuccessModal = ref(false);
+const isSubmittingPayment = ref(false);
+const dateError = ref("");
+const phoneError = ref("");
+const submitError = ref("");
+const customerPhone = ref("");
+const savePhoneToProfile = ref(false);
+const includeInsurance = ref(false);
+const confirmed = ref(null);
 
-// Update the selected shop QR code when the vehicle's shop_id or shopQrOptions changes
-const updateShopQrSelection = () => {
-  if (!vehicle.value || !vehicle.value?.shop_id) {
-    selectedShopQrId.value = null;
-    return;
-  }
+const rental = ref({
+  title: "",
+  location: "",
+  startDate: "",
+  endDate: "",
+  riders: "",
+  dailyRate: 0,
+});
 
-
-  const shopId = vehicle.value.shop_id;
-  const shopOption = shopQrOptions.value.find(option => option.id === shopId);
-
-  if (shopOption) {
-    selectedShopQrId.value = shopId;
-  } else if (shopQrOptions.value.length > 0) {
-    // Select the first available shop with QR code
-    selectedShopQrId.value = shopQrOptions.value[0].id;
-  } else {
-    selectedShopQrId.value = null;
-  }
-};
-
-const vehicleName = computed(() => getVehicleName(vehicle.value) || "Vehicle");
-const vehicleType = computed(() => vehicle.value?.type || "");
-const vehicleTag = computed(() => (vehicleType.value ? String(vehicleType.value).toUpperCase() : "RENTAL"));
+const vehicleTag = computed(() => (vehicle.value?.type ? String(vehicle.value.type).toUpperCase() : ""));
 const vehicleImage = computed(() => getVehicleImage(vehicle.value));
-const vehicleLocation = computed(() => {
-  const shop = vehicle.value?.shop_id ? shopsById.value[vehicle.value.shop_id] : null;
-  return getShopLocation(shop);
+
+// The shop's own payment QR (uploaded by the owner in Settings), or "" if none.
+const shopQrUrl = computed(() => {
+  const s = shop.value;
+  if (!s) return "";
+  return s.qr_img_url_full || resolveStorageUrl(s.qr_img_url) || "";
 });
 
-const loadAllPages = async (resource) => {
-  let page = 1;
-  let lastPage = 1;
-  const results = [];
+watch(shopQrUrl, (url) => {
+  method.value = url ? "qr" : "later";
+}, { immediate: true });
 
-  while (page <= lastPage) {
-    const response = await api.get(`/${resource}`, { params: { page } });
-    const payload = response.data;
-    const data = Array.isArray(payload) ? payload : payload?.data || [];
-    results.push(...data);
-    lastPage = payload?.last_page || 1;
-    page += 1;
-  }
-
-  return results;
-};
+// ── Loading ─────────────────────────────────────────────────────────────
 
 const loadVehicleDetail = async () => {
   if (!vehicleId.value) {
-    loadingError.value = "Vehicle not found.";
+    loadingError.value = t("vehicleNotFound");
     return;
   }
 
@@ -412,179 +372,160 @@ const loadVehicleDetail = async () => {
   loadingError.value = "";
 
   try {
-    // First attempt: fetch the specific vehicle by ID (works even if list endpoints are filtered)
-    let found = null;
-    try {
-      const resp = await api.get(`/vehicles/${vehicleId.value}`);
-      found = resp?.data?.data || resp?.data || null;
-    } catch (err) {
-      // ignore and fallback to paginated list below
-      console.warn('vehicleApi.getById failed, falling back to list fetch', err?.message || err);
-      found = null;
-    }
-
-    // If single-vehicle fetch didn't return, fall back to loading all pages
-    const shopList = await loadAllPages("shops");
-    shopsById.value = shopList.reduce((acc, shop) => {
-      acc[shop.id] = shop;
-      return acc;
-    }, {});
-
-    if (!found) {
-      const vehicleList = await loadAllPages("vehicles");
-      found = vehicleList.find((item) => Number(item.id) === vehicleId.value) || null;
-    }
-
-    if (!found) {
-      throw new Error("Vehicle not found.");
+    const resp = await api.get(`/vehicles/${vehicleId.value}`);
+    const found = resp?.data?.data || resp?.data || null;
+    if (!found || !found.id) {
+      loadingError.value = t("vehicleNotFound");
+      return;
     }
 
     vehicle.value = found;
-    rental.value.title = getVehicleName(found) || rental.value.title;
-    rental.value.location = vehicleLocation.value;
-    rental.value.dailyRate = Number(found.price_per_day ?? found.price ?? 0);
 
-    // Update Insurance Fee from vehicle data
-    if (found.insurance_fee !== undefined) {
-      rental.value.insurance = Number(found.insurance_fee);
+    const shopId = Number(found.shop_id ?? found.shop?.id);
+    if (shopId) {
+      try {
+        const shopResp = await shopApi.getById(shopId);
+        shop.value = shopResp?.data?.data || shopResp?.data || null;
+      } catch {
+        shop.value = found.shop || null;
+      }
+    }
+
+    rental.value.title = getVehicleName(found) || t("vehicle2");
+    rental.value.location = stripMapLinks(shop.value?.address || "");
+    rental.value.dailyRate = Number(found.price_per_day ?? found.price ?? 0);
+    if (!rental.value.riders && found.rider_details) {
+      rental.value.riders = String(found.rider_details);
     }
   } catch (error) {
     const status = error?.response?.status;
-    const message = error?.response?.data?.message || error.message;
-    console.error("API Error:", status, message);
-
-    if (status === 401) {
-      loadingError.value = "Authentication required. Please log in.";
-    } else if (status === 500) {
-      loadingError.value = "Server error. Please try again later.";
+    if (status === 404) {
+      loadingError.value = t("vehicleNotFound");
+    } else if (status === 401) {
+      loadingError.value = t("loginRequiredToBook");
+    } else if (!error?.response) {
+      loadingError.value = t("errorNetwork");
     } else {
-      loadingError.value = `Could not load vehicle (${status || "network error"}). Check backend server.`;
+      loadingError.value = t("checkoutLoadError");
     }
   } finally {
     isLoading.value = false;
   }
 };
 
-const method = ref("qr");
-const promoCode = ref("");
-const appliedCoupon = ref(null);
-const promoFeedback = ref("");
-const promoFeedbackType = ref("success");
-const showQR = ref(false);
-const showSuccessModal = ref(false);
-const isSubmittingPayment = ref(false);
-const dateError = ref("");
-const customerPhone = ref("");
-const savePhoneToProfile = ref(false);
-let successRedirectTimer = null;
-const bookingId = ref("");
-const paymentId = ref(
-  "PAY" + Math.random().toString(36).slice(2, 11).toUpperCase()
-);
-const transactionId = ref(
-  "TXN" + Math.random().toString(36).slice(2, 14).toUpperCase()
-);
-const qrCodeUrl = ref("");
-const selectedShopQrId = ref(null);
+// ── Route defaults (dates / insurance / coupon from the vehicle page) ─────
 
+const minDate = computed(() => toLocalYmd(new Date()));
+const minEndDate = computed(() => addDays(rental.value.startDate || minDate.value, 1));
 
-const rental = ref({
-  title: "Vehicle",
-  location: "Unknown Shop",
-  startDate: "",
-  endDate: "",
-  period: "",
-  riders: "1 Rider",
-  dailyRate: 0,
-  subtotal: 0,
-  insurance: 75,
-});
+const initDates = () => {
+  const today = minDate.value;
+  const qStart = firstQuery(route.query.startDate);
+  const qEnd = firstQuery(route.query.endDate);
+  const start = parseYmd(qStart);
+  const end = parseYmd(qEnd);
+  const todayDate = parseYmd(today);
 
-const includeInsurance = ref(true);
-
-const parseNumberFromQuery = (value) => {
-  if (value === null || value === undefined) return null;
-  const raw = Array.isArray(value) ? value[0] : value;
-  if (raw === "") return null;
-  const num = Number(raw);
-  return Number.isFinite(num) ? num : null;
-};
-
-const parseRiderDetailsFromQuery = (value) => {
-  if (value === null || value === undefined) return null;
-  const raw = Array.isArray(value) ? value[0] : value;
-  const text = String(raw).trim();
-  if (!text) return null;
-  if (/^\d+$/.test(text)) {
-    const count = Number(text);
-    if (!Number.isFinite(count) || count <= 0) return null;
-    return `${count} ${count === 1 ? "Rider" : "Riders"}`;
+  if (start && end && start >= todayDate && end > start) {
+    rental.value.startDate = qStart;
+    rental.value.endDate = qEnd;
+  } else {
+    rental.value.startDate = today;
+    rental.value.endDate = addDays(today, 1);
   }
-  return text;
-};
-
-const parseBooleanFlagFromQuery = (value) => {
-  if (value === null || value === undefined) return null;
-  const raw = Array.isArray(value) ? value[0] : value;
-  const text = String(raw).trim().toLowerCase();
-  if (!text) return null;
-  if (text === "1" || text === "true" || text === "yes" || text === "on") return true;
-  if (text === "0" || text === "false" || text === "no" || text === "off") return false;
-  return null;
 };
 
 const applyRouteDefaults = () => {
-  const insuranceFromQuery = parseNumberFromQuery(route.query.insuranceFee);
-  if (insuranceFromQuery !== null) {
-    rental.value.insurance = insuranceFromQuery;
+  const includeRaw = String(firstQuery(route.query.includeInsurance) ?? "").toLowerCase();
+  if (["1", "true", "yes", "on"].includes(includeRaw)) includeInsurance.value = true;
+  if (["0", "false", "no", "off"].includes(includeRaw)) includeInsurance.value = false;
+
+  const riders = firstQuery(route.query.riderDetails);
+  if (riders && String(riders).trim()) {
+    rental.value.riders = String(riders).trim();
   }
 
-  const includeInsuranceFromQuery = parseBooleanFlagFromQuery(route.query.includeInsurance);
-  if (includeInsuranceFromQuery !== null) {
-    includeInsurance.value = includeInsuranceFromQuery;
-  }
-
-  const riderFromQuery = parseRiderDetailsFromQuery(route.query.riderDetails);
-  if (riderFromQuery) {
-    rental.value.riders = riderFromQuery;
-  }
-
-  const couponCodeFromQuery = Array.isArray(route.query.coupon_code)
-    ? route.query.coupon_code[0]
-    : route.query.coupon_code;
-  if (couponCodeFromQuery) {
-    promoCode.value = String(couponCodeFromQuery);
+  const couponCode = firstQuery(route.query.coupon_code);
+  if (couponCode) {
+    promoCode.value = String(couponCode);
   }
 };
 
 const loadCouponFromRoute = async () => {
-  const rawCouponId = Array.isArray(route.query.coupon_id) ? route.query.coupon_id[0] : route.query.coupon_id;
-  const couponId = Number(rawCouponId);
-
-  if (!couponId) {
-    appliedCoupon.value = null;
-    return;
-  }
+  const couponId = Number(firstQuery(route.query.coupon_id));
+  if (!couponId) return;
 
   try {
     const response = await api.get(`/coupons/${couponId}`);
-    appliedCoupon.value = response?.data || null;
-
+    appliedCoupon.value = response?.data?.data || response?.data || null;
     if (appliedCoupon.value?.code) {
       promoCode.value = appliedCoupon.value.code;
+      showPromoFeedback(t("couponApplied", { code: appliedCoupon.value.code }), "success");
     }
-    promoFeedback.value = appliedCoupon.value?.code ? `${appliedCoupon.value.code} applied successfully.` : "";
-    promoFeedbackType.value = "success";
-  } catch (error) {
-    console.error("Failed to load coupon:", error);
+  } catch {
     appliedCoupon.value = null;
     promoFeedback.value = "";
   }
 };
 
+// ── Pricing (mirrors the server: flat insurance & taxes, coupon on subtotal) ─
+
+const rentalDays = computed(() => {
+  const start = parseYmd(rental.value.startDate);
+  const end = parseYmd(rental.value.endDate);
+  if (!start || !end) return 0;
+  const days = Math.round((end.getTime() - start.getTime()) / 86400000);
+  return days > 0 ? days : 0;
+});
+
+const vehicleInsurance = computed(() => Number(vehicle.value?.insurance_fee ?? 0) || 0);
+const insuranceAmount = computed(() => (includeInsurance.value && vehicleInsurance.value > 0 ? vehicleInsurance.value : 0));
+const taxesAmount = computed(() => Number(vehicle.value?.taxes_fee ?? 0) || 0);
+const subtotal = computed(() => Math.max(1, rentalDays.value) * rental.value.dailyRate);
+const couponMinimum = computed(() => Number(appliedCoupon.value?.minimum_amount || 0));
+
+const couponDiscount = computed(() => {
+  const coupon = appliedCoupon.value;
+  if (!coupon) return 0;
+  if (couponMinimum.value > 0 && subtotal.value < couponMinimum.value) return 0;
+  if (coupon.discount_percent !== null && coupon.discount_percent !== undefined) {
+    return subtotal.value * (Number(coupon.discount_percent) / 100);
+  }
+  if (coupon.discount_amount !== null && coupon.discount_amount !== undefined) {
+    return Number(coupon.discount_amount);
+  }
+  return 0;
+});
+
+const totalAmount = computed(() =>
+  Math.max(0, subtotal.value + insuranceAmount.value + taxesAmount.value - couponDiscount.value)
+);
+
+const isFormValid = computed(() =>
+  !!vehicle.value && !!rental.value.startDate && !!rental.value.endDate && rentalDays.value > 0 && !dateError.value
+);
+
+// ── Coupons ─────────────────────────────────────────────────────────────
+
 const showPromoFeedback = (message, type = "success") => {
   promoFeedback.value = message;
   promoFeedbackType.value = type;
+};
+
+const formatBackendValidationError = (error) => {
+  const errors = error?.response?.data?.errors;
+  if (errors && typeof errors === "object") {
+    for (const key of Object.keys(errors)) {
+      const entry = errors[key];
+      if (Array.isArray(entry)) {
+        const first = entry.find((item) => typeof item === "string" && item.trim());
+        if (first) return first;
+      } else if (typeof entry === "string" && entry.trim()) {
+        return entry;
+      }
+    }
+  }
+  return null;
 };
 
 const applyPromoCode = async () => {
@@ -592,514 +533,370 @@ const applyPromoCode = async () => {
 
   if (!code) {
     appliedCoupon.value = null;
-    showPromoFeedback("Please enter a coupon code.", "error");
+    showPromoFeedback(t("enterCouponCode"), "error");
     return;
   }
 
   try {
-    const totalBeforeDiscount = Number(rental.value.subtotal || 0) + insuranceAmount.value + taxesAmount.value;
     const shopId = vehicle.value?.shop_id ?? vehicle.value?.shop?.id ?? null;
-    const validation = await couponApi.validate(code, totalBeforeDiscount, shopId);
+    const validation = await couponApi.validate(code, subtotal.value, shopId);
     const payload = validation?.data || {};
 
-    if (!payload.valid) {
+    if (!payload.valid || !payload.coupon) {
       appliedCoupon.value = null;
-      const message = payload?.message || "Coupon code not found.";
-      showPromoFeedback(message, "error");
+      showPromoFeedback(payload?.message || t("couponNotFound"), "error");
       return;
     }
 
-    const coupon = payload.coupon || null;
-
-    if (!coupon) {
-      appliedCoupon.value = null;
-      showPromoFeedback("Coupon code not found.", "error");
-      return;
-    }
-
-    appliedCoupon.value = coupon;
-    promoCode.value = coupon.code || code;
-    showPromoFeedback(`${promoCode.value} applied successfully.`, "success");
+    appliedCoupon.value = payload.coupon;
+    promoCode.value = payload.coupon.code || code;
+    showPromoFeedback(t("couponApplied", { code: promoCode.value }), "success");
   } catch (error) {
-    console.error("Failed to apply coupon:", error);
-    const formatted = formatBackendValidationError(error);
     appliedCoupon.value = null;
     showPromoFeedback(
-      formatted || error?.response?.data?.message || "Failed to apply coupon. Please try again.",
+      formatBackendValidationError(error) || error?.response?.data?.message || t("couponApplyFailed"),
       "error"
     );
   }
 };
 
-const methodTitle = computed(() => (method.value === 'qr' ? 'QR Code Payment' : 'Payment'));
-const methodDescription = computed(() => (method.value === 'qr' ? 'Pay directly using your banking app.' : ''));
-const receiptPaymentLabel = computed(() => (method.value === 'qr' ? 'QR Payment' : 'Pay Later'));
+// ── Validation ──────────────────────────────────────────────────────────
 
-const minDate = computed(() => {
-  const today = new Date();
-  return today.toISOString().split("T")[0];
-});
-
-const calculateDays = () => {
-  if (!rental.value.startDate || !rental.value.endDate) return 0;
-
-  const start = new Date(rental.value.startDate);
-  const end = new Date(rental.value.endDate);
-  const diff = end.getTime() - start.getTime();
-  const days = Math.ceil(diff / (1000 * 60 * 60 * 24));
-
-  return days > 0 ? days : 0;
-};
-
-const riderCount = computed(() => {
-  const match = String(rental.value.riders).match(/^\s*(\d+)/);
-  if (!match) return 1;
-  const count = Number(match[1]);
-  return Number.isFinite(count) && count > 0 ? count : 1;
-});
-
-const insuranceAmount = computed(() => {
-  const base = Number(rental.value.insurance || 0);
-  return includeInsurance.value ? base : 0;
-});
-
-const taxesAmount = computed(() => 0);
-
-const couponDiscount = computed(() => {
-  const coupon = appliedCoupon.value;
-  if (!coupon) return 0;
-
-  const subtotal = Number(rental.value.subtotal || 0);
-  const minimumAmount = Number(coupon.minimum_amount || 0);
-
-  if (minimumAmount > 0 && subtotal < minimumAmount) {
-    return 0;
-  }
-
-  if (coupon.discount_percent !== null && coupon.discount_percent !== undefined) {
-    return subtotal * (Number(coupon.discount_percent) / 100);
-  }
-
-  if (coupon.discount_amount !== null && coupon.discount_amount !== undefined) {
-    return Number(coupon.discount_amount);
-  }
-
-  return 0;
-});
-
-const totalAmount = computed(() => {
-  const days = Math.max(1, calculateDays());
-  const subtotal = days * rental.value.dailyRate;
-  rental.value.subtotal = subtotal;
-  return Math.max(0, rental.value.subtotal + insuranceAmount.value - couponDiscount.value);
-});
-
-const isFormValid = computed(() => {
-  return (
-    !!rental.value.startDate &&
-    !!rental.value.endDate &&
-    calculateDays() > 0 &&
-    !dateError.value
-  );
-});
-
-const transactionDateTime = computed(() => {
-  return new Date().toLocaleString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-});
-
-const formatPeriod = () => {
-  const start = new Date(rental.value.startDate);
-  const end = new Date(rental.value.endDate);
-  const opts = { month: "short", day: "numeric", year: "numeric" };
-  const days = calculateDays();
-};
-
-
-const isDateAvailable = async (startDate, endDate) => {
-  const existingBookings = [
-    { startDate: "2026-04-10", endDate: "2026-04-12" },
-    { startDate: "2026-04-20", endDate: "2026-04-23" },
-  ];
-
-  const requestedStart = new Date(startDate);
-  const requestedEnd = new Date(endDate);
-
-  return existingBookings.every((booking) => {
-    const existingStart = new Date(booking.startDate);
-    const existingEnd = new Date(booking.endDate);
-    return requestedEnd < existingStart || requestedStart > existingEnd;
-  });
-};
-
-const validateDates = async () => {
+const validateDates = () => {
   dateError.value = "";
+  submitError.value = "";
 
-  if (!rental.value.startDate || !rental.value.endDate) {
-    dateError.value = "Please select both pick-up and drop-off dates.";
+  const start = parseYmd(rental.value.startDate);
+  const end = parseYmd(rental.value.endDate);
+  if (!start || !end) {
+    dateError.value = t("selectBothDates");
     return;
   }
-
-  const start = new Date(rental.value.startDate);
-  const end = new Date(rental.value.endDate);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-
-  if (start < today) {
-    dateError.value = "Pick-up date cannot be in the past.";
+  if (rental.value.startDate < minDate.value) {
+    dateError.value = t("pickupInPast");
     return;
   }
-
   if (end <= start) {
-    dateError.value = "Drop-off date must be after pick-up date.";
-    return;
+    dateError.value = t("dropoffAfterPickup");
   }
-
-  const available = await isDateAvailable(rental.value.startDate, rental.value.endDate);
-  if (!available) {
-    dateError.value = "Selected dates are not available. Please choose different dates.";
-    return;
-  }
-
-  formatPeriod();
 };
 
-const formatBackendValidationError = (error) => {
-  const errors = error?.response?.data?.errors
-  if (errors && typeof errors === 'object') {
-    for (const key of Object.keys(errors)) {
-      const entry = errors[key]
-      if (Array.isArray(entry)) {
-        const first = entry.find((item) => typeof item === 'string' && item.trim())
-        if (first) {
-          return first
-        }
-      } else if (typeof entry === 'string' && entry.trim()) {
-        return entry
-      }
-    }
+const validatePhone = () => {
+  const value = String(customerPhone.value || "").trim();
+  if (!value) {
+    phoneError.value = t("phoneRequired");
+  } else if (!/^\+?[\d\-()]{7,15}$/.test(value.replace(/\s/g, ""))) {
+    phoneError.value = t("phoneInvalid");
+  } else {
+    phoneError.value = "";
   }
-  return null
-}
+  return !phoneError.value;
+};
 
-const saveBookingToDatabase = async (bookingData) => {
+// ── Submit ──────────────────────────────────────────────────────────────
+
+const formatShortDate = (ymd) => {
+  const date = parseYmd(ymd);
+  if (!date) return ymd || "";
+  return date.toLocaleDateString(locale.value === "kh" ? "km-KH" : "en-US", { month: "short", day: "numeric" });
+};
+
+const createBooking = async () => {
   const currentUser = userService.getCurrentUser();
   if (!currentUser?.id) {
-    return { success: false, message: "Please login first." };
+    return { success: false, message: t("loginRequiredToBook") };
   }
 
-  if (!vehicleId.value) {
-    return { success: false, message: "Vehicle not found." };
-  }
-
-  const resolvedShopId = Number(vehicle.value?.shop_id ?? vehicle.value?.shop?.id);
-  const shopId = Number.isFinite(resolvedShopId) && resolvedShopId > 0 ? resolvedShopId : null;
-
+  // Prices are recomputed by the server; insurance_fee > 0 only signals "customer opted in".
   const payload = {
     user_id: currentUser.id,
-    phone_number: customerPhone.value,
     vehicle_id: vehicleId.value,
-    shop_id: shopId,
-    coupon_id: appliedCoupon.value?.id || null,
+    shop_id: Number(vehicle.value?.shop_id ?? vehicle.value?.shop?.id) || null,
+    coupon_id: couponDiscount.value > 0 ? appliedCoupon.value?.id || null : null,
     start_date: rental.value.startDate,
-    total_days: calculateDays(),
+    total_days: rentalDays.value,
     total_price: totalAmount.value,
-    status: bookingData?.status || "pending",
+    status: "pending",
     deposit_amount: 0,
     deposit_status: "unpaid",
-    rider_details: rental.value.riders,
+    phone_number: String(customerPhone.value).trim(),
     daily_rate: rental.value.dailyRate,
     insurance_fee: insuranceAmount.value,
     taxes_fee: taxesAmount.value,
   };
+  if (rental.value.riders) payload.rider_details = rental.value.riders;
 
   try {
     const response = await api.post("/bookings", payload);
-    const record = response?.data?.data || response?.data;
-    const recordId = record?.id;
-    const nextBookingId = recordId ? `BK${recordId}` : bookingData?.bookingId;
+    const record = response?.data?.data || response?.data || {};
+    const bookingCode = record.booking_code || (record.id ? `#${record.id}` : "");
+    const serverTotal = Number(record.total_price ?? totalAmount.value);
 
-    const paymentStatusValue = bookingData?.paymentStatus || "pending";
-    const paymentPayload = {
-      booking_id: recordId,
-      transaction_id: transactionId.value || paymentId.value,
-      amount: totalAmount.value,
-      payment_method: bookingData?.paymentMethod || method.value,
-      payment_status: paymentStatusValue,
-      paid_at: paymentStatusValue === "paid" ? new Date().toISOString() : null,
-    };
+    try {
+      await api.post("/payments", {
+        booking_id: record.id,
+        transaction_id: record.booking_code || `BOOKING-${record.id}`,
+        amount: serverTotal,
+        payment_method: method.value,
+        payment_status: "pending",
+        paid_at: null,
+      });
+    } catch {
+      // The booking exists; the shop can still record the payment later.
+    }
 
-    await api.post("/payments", paymentPayload);
-
-    return {
-      success: true,
-      bookingId: nextBookingId || "",
-    };
+    return { success: true, record, bookingCode, serverTotal };
   } catch (error) {
-    console.error("Booking create error:", error);
-    const message =
+    const status = error?.response?.status;
+    let message =
       formatBackendValidationError(error) ||
       error?.response?.data?.message ||
-      error?.message ||
-      "Failed to create booking.";
+      "";
+    if (!error?.response) message = t("errorNetwork");
+    else if (status >= 500 || !message) message = t("bookingFailed");
     return { success: false, message };
   }
 };
 
-
-const buildBookingData = (paymentMethod, status, paymentStatus = 'pending') => ({
-  bookingId: bookingId.value,
-  transactionId: transactionId.value,
-  paymentId: paymentId.value,
-  rental: {
-    title: rental.value.title,
-    location: rental.value.location,
-    startDate: rental.value.startDate,
-    endDate: rental.value.endDate,
-    dailyRate: rental.value.dailyRate,
-    days: calculateDays(),
-    subtotal: rental.value.subtotal,
-    insurance: insuranceAmount.value,
-    taxes: taxesAmount.value,
-    totalAmount: totalAmount.value,
-  },
-  paymentMethod,
-  status,
-  paymentStatus,
-  createdAt: new Date().toISOString(),
-});
-
 const handlePayment = async () => {
   if (isSubmittingPayment.value) return;
-  isSubmittingPayment.value = true;
-  await validateDates();
-  if (dateError.value) {
-    isSubmittingPayment.value = false;
+  submitError.value = "";
+
+  validateDates();
+  const phoneOk = validatePhone();
+
+  if (dateError.value || !isFormValid.value) {
+    toast.error(dateError.value || t("selectValidDates"));
     return;
   }
-  if (!isFormValid.value) {
-    isSubmittingPayment.value = false;
-    alert("Please select valid rental dates before paying.");
+  if (!phoneOk) {
+    toast.error(phoneError.value);
+    document.getElementById("checkout-phone")?.focus();
     return;
   }
 
+  isSubmittingPayment.value = true;
   try {
-    if (!customerPhone.value) {
-      alert("Please enter your phone number.");
-      isSubmittingPayment.value = false;
+    const result = await createBooking();
+
+    if (!result.success) {
+      submitError.value = result.message;
+      toast.error(result.message);
       return;
     }
 
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    const result = await saveBookingToDatabase(buildBookingData(method.value, "pending", "paid"));
+    const record = result.record || {};
+    const days = Number(record.total_days || rentalDays.value);
+    const dailyRate = Number(record.daily_rate ?? rental.value.dailyRate);
+    const insurance = Number(record.insurance_fee ?? insuranceAmount.value);
+    const taxes = Number(record.taxes_fee ?? taxesAmount.value);
+    const recordSubtotal = dailyRate * days;
+    const discount = Math.max(0, recordSubtotal + insurance + taxes - result.serverTotal);
 
-    if (result.success) {
-      bookingId.value = result.bookingId;
-      showSuccessModal.value = true;
+    confirmed.value = {
+      id: record.id,
+      code: result.bookingCode,
+      method: method.value,
+      total: result.serverTotal,
+      subtotal: recordSubtotal,
+      insurance,
+      taxes,
+      discount,
+      dailyRate,
+      days,
+      period: `${formatShortDate(rental.value.startDate)} → ${formatShortDate(rental.value.endDate)}`,
+      createdAt: new Date().toLocaleString(locale.value === "kh" ? "km-KH" : "en-US", {
+        year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+      }),
+    };
+    showSuccessModal.value = true;
 
-      // Save phone to user profile if checked
-      if (savePhoneToProfile.value && customerPhone.value) {
-        try {
-          const currentUser = userService.getCurrentUser();
-          if (currentUser?.id) {
-            // Update on backend
-            await api.put(`/users/${currentUser.id}`, { phone: customerPhone.value });
-            // Update in local storage
-            const updatedUser = { ...currentUser, phone: customerPhone.value };
-            localStorage.setItem('user', JSON.stringify(updatedUser));
-          }
-        } catch (e) {
-          console.warn('Failed to save phone to profile:', e);
+    if (savePhoneToProfile.value && customerPhone.value) {
+      try {
+        const currentUser = userService.getCurrentUser();
+        if (currentUser?.id) {
+          await api.put(`/users/${currentUser.id}`, { phone: String(customerPhone.value).trim() });
+          localStorage.setItem("user", JSON.stringify({ ...currentUser, phone: String(customerPhone.value).trim() }));
+          window.dispatchEvent(new Event("user-updated"));
         }
+      } catch {
+        toast.warning(t("phoneNotSavedToProfile"));
       }
-    } else {
-      alert(result.message || "Payment failed. Please try again.");
     }
   } finally {
     isSubmittingPayment.value = false;
   }
 };
 
-const generateABAQRData = () => {
-  const qrData = {
-    merchant: "MOTORAL-001",
-    name: "Moto Rental",
-    amount: totalAmount.value.toFixed(2),
-    currency: "USD",
-    ref: paymentId.value,
-    desc: `Payment for ${rental.value.title}`,
-    time: new Date().toISOString(),
+const receiptProps = computed(() => {
+  const c = confirmed.value || {};
+  return {
+    bookingId: c.code || "",
+    totalAmount: Number(c.total || 0),
+    subtotal: Number(c.subtotal || 0),
+    insurance: Number(c.insurance || 0),
+    taxes: Number(c.taxes || 0),
+    discount: Number(c.discount || 0),
+    dailyRate: Number(c.dailyRate || 0),
+    totalDays: Number(c.days || 1),
+    dateTime: c.createdAt || "",
+    ownerName: shop.value?.owner?.name || "",
+    customerPhone: String(customerPhone.value || ""),
+    vehicleName: rental.value.title,
+    plateNumber: vehicle.value?.plate_number || "",
+    address: rental.value.location || shop.value?.name || "",
+    rentalPeriod: c.period || "",
+    paymentMethod: c.method || "later",
+    paymentStatus: "pending",
   };
+});
 
-  return `aba://payment?merchant=${qrData.merchant}&name=${encodeURIComponent(
-    qrData.name
-  )}&amount=${qrData.amount}&currency=${qrData.currency}&ref=${qrData.ref}&desc=${encodeURIComponent(
-    qrData.desc
-  )}&time=${qrData.time}`;
-};
-
-const generateQRCode = async () => {
-  await validateDates();
-  if (dateError.value) return;
-
-  if (selectedShopQrUrl.value) {
-    qrCodeUrl.value = selectedShopQrUrl.value;
-  } else {
-    const qrPayload = generateABAQRData();
-    qrCodeUrl.value = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(
-      qrPayload
-    )}`;
-  }
-
-  showQR.value = true;
-};
-
-const returnToShopViewAfterSuccess = () => {
-  if (successRedirectTimer) {
-    window.clearTimeout(successRedirectTimer);
-    successRedirectTimer = null;
-  }
+const goToMyBookings = () => {
+  const id = confirmed.value?.id;
   showSuccessModal.value = false;
-  router.replace('/view_shop');
+  router.replace(id ? { name: "my-bookings", query: { booking: String(id) } } : { name: "my-bookings" });
 };
+
+// ── Receipt PDF ─────────────────────────────────────────────────────────
 
 const loadExternalScript = (src) =>
   new Promise((resolve, reject) => {
     const existing = document.querySelector(`script[src="${src}"]`);
     if (existing) return resolve();
-    const s = document.createElement('script');
+    const s = document.createElement("script");
     s.src = src;
     s.onload = () => resolve();
     s.onerror = (e) => reject(e);
     document.head.appendChild(s);
   });
 
-const renderReceiptToPdf = async (filename = `receipt_${bookingId.value || Date.now()}.pdf`) => {
+const renderReceiptToPdf = async (filename) => {
   try {
-    await loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js');
-    await loadExternalScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js');
+    await loadExternalScript("https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js");
+    await loadExternalScript("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js");
 
-    // @ts-ignore
-    const html2canvas = window.html2canvas || window.HTML2CANVAS || window.html2canvas;
-    // @ts-ignore
-    const jspdfModule = window.jspdf || window.jspPDF || window.jspdf;
-    const jsPDF = jspdfModule?.jsPDF || (jspdfModule && jspdfModule.default?.jsPDF) || (jspdfModule && jspdfModule.default) || null;
+    const html2canvas = window.html2canvas;
+    const jspdfModule = window.jspdf;
+    const jsPDF = jspdfModule?.jsPDF || jspdfModule?.default?.jsPDF || jspdfModule?.default || null;
+    if (!html2canvas || !jsPDF) throw new Error("PDF libraries not available");
 
-    if (!html2canvas || !jsPDF) throw new Error('PDF libraries not available');
+    const el = document.getElementById("receipt-wrapper");
+    if (!el) throw new Error("Receipt element not found");
 
-    const el = document.getElementById('receipt') || document.getElementById('receipt-wrapper');
-    if (!el) throw new Error('Receipt element not found');
-
-
-    // Store original display style and temporarily make element visible for rendering
     const originalDisplay = el.style.display;
-    el.style.display = 'block'; // Temporarily make visible for html2canvas
-
+    el.style.display = "block";
     try {
       const canvas = await html2canvas(el, { scale: 2, useCORS: true });
-      if (canvas.width <= 0 || canvas.height <= 0) {
-          throw new Error('Invalid canvas dimensions');
-      }
-      const imgData = canvas.toDataURL('image/jpeg', 0.95);
-      // Convert canvas dimensions from pixels to points (1 pixel = 0.75 points)
+      if (canvas.width <= 0 || canvas.height <= 0) throw new Error("Invalid canvas dimensions");
+      const imgData = canvas.toDataURL("image/jpeg", 0.95);
       const widthInPts = canvas.width * 0.75;
       const heightInPts = canvas.height * 0.75;
-      // Create PDF with dimensions matching canvas in points
-      const pdf = new jsPDF({ unit: 'pt', format: [widthInPts, heightInPts] });
-      pdf.addImage(imgData, 'JPEG', 0, 0, widthInPts, heightInPts);
+      const pdf = new jsPDF({ unit: "pt", format: [widthInPts, heightInPts] });
+      pdf.addImage(imgData, "JPEG", 0, 0, widthInPts, heightInPts);
       pdf.save(filename);
       return true;
     } finally {
-      // Restore original display style
       el.style.display = originalDisplay;
     }
-  } catch (err) {
-    console.error('PDF generation failed:', err);
+  } catch {
     return false;
   }
 };
 
 const downloadReceipt = async () => {
-  const filename = `receipt_${bookingId.value || Date.now()}.pdf`;
-  const ok = await renderReceiptToPdf(filename);
+  const code = String(confirmed.value?.code || Date.now()).replace(/[^\w-]/g, "");
+  const ok = await renderReceiptToPdf(`receipt_${code}.pdf`);
   if (!ok) {
-    alert('Failed to generate PDF receipt. Please try again.');
+    toast.error(t("receiptDownloadFailed"));
   }
 };
 
-const shopOwnerName = computed(() => {
-  const shop = vehicle.value?.shop_id ? shopsById.value[vehicle.value.shop_id] : null;
-  return shop?.owner?.name || 'CHANTHEN ORN';
-});
+// ── Init ────────────────────────────────────────────────────────────────
 
-const vehiclePlateNumber = computed(() => {
-  return vehicle.value?.plate_number || 'N/A';
-});
-
-const initDates = () => {
-  const start = new Date();
-  const end = new Date(start);
-  end.setDate(end.getDate() + 1);
-
-  rental.value.startDate = start.toISOString().split("T")[0];
-  rental.value.endDate = end.toISOString().split("T")[0];
-  formatPeriod();
-};
-
-onMounted(() => {
-  loadVehicleDetail();
-  loadCouponFromRoute();
-  
-  // Pre-fill phone from user profile
-  const currentUser = userService.getCurrentUser();
-  if (currentUser?.phone) {
-    customerPhone.value = currentUser.phone;
-  }
-});
-
-watch(
-  () => [route.query.insuranceFee, route.query.includeInsurance, route.query.includeTaxes, route.query.riderDetails, route.query.coupon_id, route.query.coupon_code],
-  () => {
-    applyRouteDefaults();
-    loadCouponFromRoute();
-  },
-  { immediate: true }
-);
-
-watch(
-  () => [vehicle.value?.shop_id, shopQrOptions.value.length],
-  updateShopQrSelection,
-  { immediate: true }
-);
-
-watch(method, (next) => {
-  if (next !== "qr") {
-    showQR.value = false;
-    return;
-  }
-  if (selectedShopQrUrl.value) {
-    qrCodeUrl.value = selectedShopQrUrl.value;
-    showQR.value = true;
-  }
-});
-
-watch(selectedShopQrUrl, (url) => {
-  if (!url) return;
-  if (method.value === "qr" && showQR.value) {
-    qrCodeUrl.value = url;
-  }
-});
 initDates();
+applyRouteDefaults();
 
-onBeforeUnmount(() => {
-  if (successRedirectTimer) {
-    window.clearTimeout(successRedirectTimer);
-    successRedirectTimer = null;
-  }
+const currentUser = userService.getCurrentUser();
+if (currentUser?.phone) {
+  customerPhone.value = currentUser.phone;
+}
+
+watch(vehicleId, () => {
+  loadVehicleDetail();
+}, { immediate: true });
+
+watch(
+  () => [route.query.includeInsurance, route.query.riderDetails, route.query.coupon_code],
+  applyRouteDefaults
+);
+
+watch(() => route.query.coupon_id, loadCouponFromRoute, { immediate: true });
+
+// Changing dates or insurance clears a stale server error.
+watch(() => [rental.value.startDate, rental.value.endDate], () => {
+  submitError.value = "";
 });
 </script>
+
+<style scoped>
+.checkout-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 32px 20px;
+  text-align: center;
+  color: #334155;
+}
+
+.checkout-state > i {
+  font-size: 2rem;
+  color: #dc2626;
+}
+
+.checkout-state__actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.btn-book--inline {
+  width: auto;
+  padding: 0 24px;
+}
+
+.field-error {
+  margin-top: 6px;
+}
+
+.submit-error {
+  margin: 0 0 12px;
+}
+
+.qr-img--shop {
+  width: 220px;
+  height: auto;
+  max-height: 320px;
+  object-fit: contain;
+}
+
+.qr-amount {
+  margin: 0 0 10px;
+  color: #334155;
+  font-size: 0.95rem;
+}
+
+.qr-amount strong {
+  color: #0f172a;
+}
+
+.success-note {
+  margin: 6px auto 0;
+  max-width: 380px;
+  color: #475569;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  text-align: center;
+}
+</style>

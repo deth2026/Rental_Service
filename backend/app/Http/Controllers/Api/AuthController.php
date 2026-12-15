@@ -18,7 +18,7 @@ class AuthController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255',
             'phone' => 'required|string|max:20',
-            'password' => 'required|string|min:8|confirmed',
+            'password' => ['required', 'string', 'confirmed', \Illuminate\Validation\Rules\Password::min(8)->mixedCase()->numbers()->symbols()],
             'role' => 'nullable|in:customer,shop_owner'
         ]);
 
@@ -108,6 +108,12 @@ class AuthController extends Controller
             throw ValidationException::withMessages([
                 'password' => ['Incorrect password.'],
             ]);
+        }
+
+        if ($user->is_blocked) {
+            return response()->json([
+                'message' => 'Your account has been suspended. Please contact support.',
+            ], 403);
         }
 
         $token = $user->createToken('auth-token')->plainTextToken;

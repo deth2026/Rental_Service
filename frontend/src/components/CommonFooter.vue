@@ -2,19 +2,13 @@
 import { RouterLink } from 'vue-router'
 
 const quickLinks = [
-  { label: 'Home', to: '/view_shop' },
-  { label: 'My Booking', to: '/my-bookings' },
-  { label: 'Promotions', to: '/promotions' }
+  { labelKey: 'navHome', to: '/view_shop' },
+  { labelKey: 'myBookings', to: '/my-bookings' },
+  { labelKey: 'navProfile', to: '/user/profile' }
 ]
 const paymentMethods = [
-  { name: 'Visa', icon: 'fa-brands fa-cc-visa' },
-  { name: 'Mastercard', icon: 'fa-brands fa-cc-mastercard' },
-  { name: 'Bank Transfer', icon: 'fa-solid fa-building-columns' }
-]
-const socialLinks = [
-  { label: 'Facebook', href: 'https://www.facebook.com', icon: 'fa-brands fa-facebook-f' },
-  { label: 'Instagram', href: 'https://www.instagram.com', icon: 'fa-brands fa-instagram' },
-  { label: 'TikTok', href: 'https://www.tiktok.com', icon: 'fa-brands fa-tiktok' }
+  { labelKey: 'payAbaKhqr', icon: 'fa-solid fa-qrcode' },
+  { labelKey: 'payCashAtShop', icon: 'fa-solid fa-money-bill-wave' }
 ]
 const currentYear = new Date().getFullYear()
 </script>
@@ -34,51 +28,31 @@ const currentYear = new Date().getFullYear()
         <h5><i class="fa-solid fa-link" aria-hidden="true"></i>{{ $t('quickLinks') }}</h5>
         <RouterLink
           v-for="item in quickLinks"
-          :key="item.label"
+          :key="item.labelKey"
           :to="item.to"
           class="common-footer__link"
         >
           <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
-          {{ item.label }}
+          {{ $t(item.labelKey) }}
         </RouterLink>
       </div>
 
       <div class="common-footer__col">
         <h5><i class="fa-solid fa-credit-card" aria-hidden="true"></i>{{ $t('paymentMethods') }}</h5>
-        <span v-for="method in paymentMethods" :key="method.name" class="common-footer__link">
+        <span v-for="method in paymentMethods" :key="method.labelKey" class="common-footer__link">
           <i :class="method.icon" aria-hidden="true"></i>
-          {{ method.name }}
+          {{ $t(method.labelKey) }}
         </span>
       </div>
 
-      <div class="common-footer__col">
-        <h5><i class="fa-solid fa-share-nodes" aria-hidden="true"></i>{{ $t('socialMedias') }}</h5>
-        <a
-          v-for="social in socialLinks"
-          :key="social.label"
-          :href="social.href"
-          class="common-footer__link"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <i :class="social.icon" aria-hidden="true"></i>
-          <span>{{ social.label }}</span>
-        </a>
-      </div>
     </div>
 
     <div class="common-footer__divider"></div>
 
     <div class="common-footer__bottom">
       <span>
-        &copy; {{ currentYear }} Chong Choul Rides. Made with
+        &copy; {{ currentYear }} Chong Choul. Made with
         <span class="common-footer__heart" aria-hidden="true">&hearts;</span>{{ $t('inCambodia') }}</span>
-      <div class="common-footer__legal">
-        <a href="#" class="common-footer__legal-link">
-          <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>{{ $t('privacyPolicy') }}</a>
-        <a href="#" class="common-footer__legal-link">
-          <i class="fa-solid fa-file-contract" aria-hidden="true"></i>{{ $t('termsOfService') }}</a>
-      </div>
     </div>
   </footer>
 </template>
@@ -164,7 +138,7 @@ const currentYear = new Date().getFullYear()
 }
 
 .common-footer__col h5 i {
-  color: #60a5fa;
+  color: #93c5fd;
   font-size: 0.75rem;
 }
 
@@ -199,13 +173,13 @@ const currentYear = new Date().getFullYear()
 
 .common-footer__link:hover .fa-chevron-right {
   transform: translateX(3px);
-  color: #60a5fa;
+  color: #93c5fd;
 }
 
 .common-footer__heart {
   display: inline-block;
   margin: 0 4px;
-  color: #ef4444;
+  color: #dc2626;
   animation: heartBeat 1.5s ease-in-out infinite;
 }
 

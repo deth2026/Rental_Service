@@ -54,6 +54,7 @@ class User extends Authenticatable
         'password',
         'role',
         'is_verified',
+        'is_blocked',
         'img_url',
         'profile_picture',
         'job_title',
@@ -73,6 +74,7 @@ class User extends Authenticatable
     protected $casts = [
         'password'    => 'hashed',
         'is_verified' => 'boolean',
+        'is_blocked'  => 'boolean',
     ];
 
     public function getAvatarUrlAttribute(): ?string

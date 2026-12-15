@@ -14,15 +14,16 @@
               {{ $t('appTagline') }}
             </div>
             <h1>{{ $t('startYourJourney') }}<br /><span class="journey-highlight">{{ $t('inMinutes') }}</span></h1>
-            <p>{{ $t('accessAFleetOfPremiumVehiclesAtYourFingertipsRentForAnHourDriveForALifetime') }}</p>
+            <p>{{ $t('authHeroDesc') }}</p>
           </div>
 
           <div class="review-card">
-            <div class="stars">★★★★★</div>
-            <p class="review-text">{{ $t('theEasiestRentalExperienceIVeEverHadNoPaperworkJustPureDrivingPleasure') }}</p>
+            <p class="review-text">
+              <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+              {{ $t('authValueTitle') }}
+            </p>
             <div class="review-user">
-              <strong>{{ $t('alexRivera') }}</strong>
-              <span>{{ $t('platinumMember') }}</span>
+              <span>{{ $t('authValueDesc') }}</span>
             </div>
           </div>
         </div>
@@ -48,31 +49,6 @@
         </div>
 
         <form @submit.prevent="handleLogin" novalidate>
-          <div class="location-guard-card" :class="{ granted: locationGranted }">
-            <div class="guard-icon">
-              <i :class="locationGranted ? 'fa-solid fa-circle-check' : 'fa-solid fa-location-crosshairs'"></i>
-            </div>
-            <div class="guard-copy">
-              <strong>{{ locationGranted ? $t('locationGranted') : $t('locationRequired') }}</strong>
-              <p>
-                {{
-                  locationGranted
-                    ? $t('locationGrantedDesc')
-                    : $t('locationDesc')
-                }}
-              </p>
-              <button
-                v-if="!locationGranted"
-                type="button"
-                class="location-enable-btn"
-                @click="requestLocationAccess"
-                :disabled="isRequestingLocation"
-              >
-                {{ isRequestingLocation ? $t('detectingLocation') : $t('allowLocation') }}
-              </button>
-            </div>
-          </div>
-
           <!-- Error Alert -->
           <div v-if="generalError" class="error-alert">
             <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -100,13 +76,13 @@
             <div class="password-input-wrapper">
               <input 
                 :type="showPassword ? 'text' : 'password'" 
-                :placeholder="$t('passwordPlaceholder')" 
+                :placeholder="$t('loginPasswordPlaceholder')" 
                 v-model="form.password"
                 autocomplete="current-password"
                 :class="{ 'error': errors.password }"
                 required 
               />
-              <button type="button" class="toggle-password" @click="showPassword = !showPassword">
+              <button type="button" class="toggle-password" :aria-label="showPassword ? $t('hidePassword') : $t('showPassword')" @click="showPassword = !showPassword">
                 <svg v-if="showPassword" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                   <circle cx="12" cy="12" r="3"></circle>
@@ -138,10 +114,6 @@
           <router-link to="/register" class="register-link">{{ $t('registerLink') }}</router-link>
         </div>
 
-        <div class="divider">
-          <span>{{ $t('orContinueWith') }}</span>
-        </div>
-
         <p class="terms">
           {{ $t('terms') }}
         </p>
@@ -151,23 +123,21 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref } from "vue";
-import { useRouter } from "vue-router";
+import { reactive, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { loginUser } from "../../services/auth";
-import { hasLocationAccess, saveLocationAccess } from "../../utils/locationAccess";
 import "../../css/login.css";
 import Logo from '@/components/Logo.vue'
 
 const { t } = useI18n();
 
 const router = useRouter();
+const route = useRoute();
 const isLoading = ref(false);
 const errors = ref({});
 const showPassword = ref(false);
 const generalError = ref("");
-const locationGranted = ref(hasLocationAccess());
-const isRequestingLocation = ref(false);
 
 const form = reactive({
   email: "",
@@ -175,8 +145,43 @@ const form = reactive({
   remember: false,
 });
 
-const syncLocationState = () => {
-  locationGranted.value = hasLocationAccess();
+// Only follow internal paths ("/x"), never protocol-relative or absolute URLs.
+const safeRedirect = () => {
+  const raw = Array.isArray(route.query.redirect) ? route.query.redirect[0] : route.query.redirect;
+  const value = typeof raw === "string" ? raw : "";
+  if (!value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return "";
+  if (value.startsWith("/login") || value.startsWith("/register")) return "";
+  return value;
+};
+
+const homeForRole = (role) => {
+  if (role === "admin") return "/admin";
+  if (role === "shop_owner") return "/dashboard";
+  return "/view_shop";
+};
+
+const friendlyLoginError = (error) => {
+  const status = error?.response?.status;
+  const responseData = error?.response?.data;
+  if (!error?.response) {
+    return t("errorNetwork");
+  }
+  if (status === 403) {
+    return responseData?.message || t("accountSuspended");
+  }
+  if (status >= 500) {
+    return t("errorServer");
+  }
+  if (status === 429) {
+    return t("errorTooManyAttempts");
+  }
+  const firstField = responseData?.errors ? Object.keys(responseData.errors)[0] : null;
+  const fieldMessage = firstField
+    ? Array.isArray(responseData.errors[firstField])
+      ? responseData.errors[firstField][0]
+      : responseData.errors[firstField]
+    : "";
+  return fieldMessage || responseData?.message || t("invalidEmailOrPassword");
 };
 
 const handleLogin = async () => {
@@ -184,12 +189,12 @@ const handleLogin = async () => {
   generalError.value = "";
 
   if (!form.email) {
-    errors.value.email = "Email is required";
+    errors.value.email = t("emailRequired");
     return;
   }
-  
+
   if (!form.password) {
-    errors.value.password = "Password is required";
+    errors.value.password = t("passwordRequired");
     return;
   }
 
@@ -203,82 +208,18 @@ const handleLogin = async () => {
 
     const token = data?.token || data?.access_token;
     const user = data?.user || data?.data?.user;
-    
+
     if (!token) {
-      throw new Error('Invalid response: missing token');
+      generalError.value = t("errorServer");
+      return;
     }
 
-    console.log('Login successful:', { user, token });
-
-    // Redirect based on user role
-    const userRole = user?.role;
-    if (userRole === 'admin') {
-      router.push('/admin');
-    } else if (userRole === 'shop_owner') {
-      router.push('/dashboard');
-    } else {
-      router.push('/view_shop');
-    }
+    // Return to the page that asked for login (the router guard still checks the role).
+    router.push(safeRedirect() || homeForRole(user?.role));
   } catch (error) {
-    console.error('Login error:', error);
-    const responseData = error?.response?.data;
-    const firstField = responseData?.errors ? Object.keys(responseData.errors)[0] : null;
-    const fieldMessage = firstField
-      ? Array.isArray(responseData.errors[firstField])
-        ? responseData.errors[firstField][0]
-        : responseData.errors[firstField]
-      : '';
-    const apiMessage = fieldMessage || responseData?.message;
-    generalError.value = apiMessage || error.message || 'Invalid email or password';
+    generalError.value = friendlyLoginError(error);
   } finally {
     isLoading.value = false;
   }
 };
-
-const requestLocationAccess = () => {
-  if (isRequestingLocation.value) return;
-  if (!navigator?.geolocation) {
-    generalError.value = "Your browser does not support geolocation.";
-    return;
-  }
-
-  isRequestingLocation.value = true;
-  generalError.value = "";
-
-  navigator.geolocation.getCurrentPosition(
-    (position) => {
-      const location = saveLocationAccess({
-        lat: position.coords.latitude,
-        lng: position.coords.longitude,
-      });
-      locationGranted.value = Boolean(location);
-      isRequestingLocation.value = false;
-      if (!location) {
-        generalError.value = "Could not save location. Please try again.";
-        return;
-      }
-      window.dispatchEvent(
-        new CustomEvent("location-access-updated", {
-          detail: { granted: true, location },
-        })
-      );
-    },
-    (error) => {
-      isRequestingLocation.value = false;
-      generalError.value =
-        error?.code === 1
-          ? "Location permission was denied. Please allow it to continue."
-          : "Unable to get your location. Please try again.";
-    },
-    { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
-  );
-};
-
-onMounted(() => {
-  window.addEventListener("location-access-updated", syncLocationState);
-});
-
-onBeforeUnmount(() => {
-  window.removeEventListener("location-access-updated", syncLocationState);
-});
 </script>

@@ -1,0 +1,539 @@
+/*
+ * Shop owner dashboard — dark theme for every section.
+ * Imported by views/shop/DashboardLayout.vue. All rules are scoped under
+ * `.page.dark-theme` (the layout root when dark mode is on), so light mode is untouched.
+ *
+ * Slate palette: bg #0f172a · surface #1e293b · raised #273449 · border #334155
+ *                text #e2e8f0 · muted #94a3b8 · primary #3b82f6 (dark mode only, for contrast)
+ */
+
+.page.dark-theme {
+  --sd-bg: #0f172a;
+  --sd-surface: #1e293b;
+  --sd-raised: #273449;
+  --sd-border: #334155;
+  --sd-text: #e2e8f0;
+  --sd-strong: #f8fafc;
+  --sd-muted: #94a3b8;
+  --sd-primary: #3b82f6;
+  --sd-primary-soft: rgba(59, 130, 246, 0.16);
+  color-scheme: dark;
+}
+
+/* ── Section wrappers: transparent so the slate page background shows ── */
+.page.dark-theme .main .shop-dash-section,
+.page.dark-theme .main .bookings-view,
+.page.dark-theme .main .payments-view,
+.page.dark-theme .main .reviews-view,
+.page.dark-theme .main .coupons-view,
+.page.dark-theme .main .notifications-view,
+.page.dark-theme .main .my-shop-view,
+.page.dark-theme .main .settings-view,
+.page.dark-theme .main .bookings-page,
+.page.dark-theme .main .owner-notifications,
+.page.dark-theme .main .myshop-page,
+.page.dark-theme .main .setting-page,
+.page.dark-theme .main .reviews-container,
+.page.dark-theme .main .shop-loading {
+  background: transparent;
+  color: var(--sd-text);
+}
+
+/* ── Headings & body text inside sections ── */
+.page.dark-theme .main section h1,
+.page.dark-theme .main section h2,
+.page.dark-theme .main section h3,
+.page.dark-theme .main section h4,
+.page.dark-theme .main .section-title,
+.page.dark-theme .main .stat-value,
+.page.dark-theme .main .vehicle-name,
+.page.dark-theme .main .price-value,
+.page.dark-theme .main .notification-card__title,
+.page.dark-theme .main .provider-name,
+.page.dark-theme .main .action-card-title,
+.page.dark-theme .main .activity-action,
+.page.dark-theme .main .confirm-title,
+.page.dark-theme .main .notify-box strong,
+.page.dark-theme .main .settings-card__head h3,
+.page.dark-theme .main .payments-shell,
+.page.dark-theme .main .booking-detail-specs strong,
+.page.dark-theme .main .detail-card-row strong,
+.page.dark-theme .main .highlight-chip strong,
+.page.dark-theme .main .booking-info p {
+  color: var(--sd-strong);
+}
+
+.page.dark-theme .main section p,
+.page.dark-theme .main .stat-label,
+.page.dark-theme .main .action-card-desc,
+.page.dark-theme .main .activity-time,
+.page.dark-theme .main .activity-empty,
+.page.dark-theme .main .meta-label,
+.page.dark-theme .main .muted,
+.page.dark-theme .main .page-subtitle,
+.page.dark-theme .main .notification-card__subtitle,
+.page.dark-theme .main .notification-card__meta,
+.page.dark-theme .main .step-label,
+.page.dark-theme .main .field span,
+.page.dark-theme .main .settings-field span,
+.page.dark-theme .main .form-field span,
+.page.dark-theme .main .notify-box p,
+.page.dark-theme .main .form-helper,
+.page.dark-theme .main .settings-group-title,
+.page.dark-theme .main .shop-status-readonly small,
+.page.dark-theme .main .settings-card__head p,
+.page.dark-theme .main .detail-card-row span,
+.page.dark-theme .main .booking-detail-specs span,
+.page.dark-theme .main .highlight-chip span,
+.page.dark-theme .main .booking-detail-code,
+.page.dark-theme .main .cell,
+.page.dark-theme .main .no-data,
+.page.dark-theme .main .empty-subtitle {
+  color: var(--sd-muted);
+}
+
+/* ── Surfaces: cards, panels, list items ── */
+.page.dark-theme .main .onboarding-card,
+.page.dark-theme .main .stepper-track,
+.page.dark-theme .main .stat-card,
+.page.dark-theme .main .action-card,
+.page.dark-theme .main .activity-list,
+.page.dark-theme .main .booking-card,
+.page.dark-theme .main .search-row,
+.page.dark-theme .main .bookings-page .empty-state,
+.page.dark-theme .main .coupons-page,
+.page.dark-theme .main .coupons-view .panel,
+.page.dark-theme .main .table-container,
+.page.dark-theme .main .payments-shell .payments-hero,
+.page.dark-theme .main .payments-shell .stat-card,
+.page.dark-theme .main .payments-shell .status-card,
+.page.dark-theme .main .payments-shell .payments-panel,
+.page.dark-theme .main .payments-shell .results-bar,
+.page.dark-theme .main .payments-shell .panel-filters,
+.page.dark-theme .main .tab-navigation,
+.page.dark-theme .main .feedback-card,
+.page.dark-theme .main .feedback-table,
+.page.dark-theme .main .feedback-table-row,
+.page.dark-theme .main .vehicle-rating-card,
+.page.dark-theme .main .review-card,
+.page.dark-theme .main .rating-item,
+.page.dark-theme .main .notification-card,
+.page.dark-theme .main .owner-notifications .empty-state,
+.page.dark-theme .main .shop-settings-card,
+.page.dark-theme .main .shop-settings-profile,
+.page.dark-theme .main .settings-form-grid,
+.page.dark-theme .main .shop-location-preview,
+.page.dark-theme .main .shop-qr-preview,
+.page.dark-theme .main .myshop-page .empty-state,
+.page.dark-theme .main .info-card,
+.page.dark-theme .main .form-grid,
+.page.dark-theme .main .notify-box,
+.page.dark-theme .main .settings-card {
+  background: var(--sd-surface);
+  border-color: var(--sd-border);
+  color: var(--sd-text);
+  box-shadow: none;
+}
+
+.page.dark-theme .main .notification-card.unread {
+  background: var(--sd-raised);
+  border-color: rgba(59, 130, 246, 0.45);
+}
+
+.page.dark-theme .main .stat-card:hover,
+.page.dark-theme .main .action-card:hover,
+.page.dark-theme .main .booking-card:hover,
+.page.dark-theme .main .notification-card:hover,
+.page.dark-theme .main .feedback-table-row:hover {
+  background: var(--sd-raised);
+}
+
+.page.dark-theme .main .feedback-table-row.header,
+.page.dark-theme .main .coupons-table th,
+.page.dark-theme .main .payments-shell .payments-table th {
+  background: var(--sd-bg);
+  color: var(--sd-muted);
+  border-color: var(--sd-border);
+}
+
+.page.dark-theme .main .coupons-table td,
+.page.dark-theme .main .payments-shell .payments-table td,
+.page.dark-theme .main .payments-shell .payments-table tbody tr {
+  background: transparent;
+  color: var(--sd-text);
+  border-color: var(--sd-border);
+}
+
+.page.dark-theme .main .payments-shell .payments-table tbody tr:hover,
+.page.dark-theme .main .coupons-table tbody tr:hover {
+  background: rgba(59, 130, 246, 0.08);
+}
+
+/* Payments page uses CSS variables — remap them */
+.page.dark-theme .main .payments-shell {
+  --payments-bg: var(--sd-bg);
+  --payments-panel: var(--sd-surface);
+  --payments-border: var(--sd-border);
+  --payments-text: var(--sd-text);
+  --payments-muted: var(--sd-muted);
+  --payments-blue: #93c5fd;
+  --payments-blue-soft: rgba(59, 130, 246, 0.16);
+  --payments-green: #4ade80;
+  --payments-green-soft: rgba(22, 163, 74, 0.18);
+  --payments-amber: #fbbf24;
+  --payments-amber-soft: rgba(217, 119, 6, 0.18);
+  --payments-red: #f87171;
+  --payments-red-soft: rgba(220, 38, 38, 0.18);
+}
+
+.page.dark-theme .main .payments-shell .results-count,
+.page.dark-theme .main .payments-shell .hero-chip,
+.page.dark-theme .main .payments-shell .panel-pill {
+  background: var(--sd-primary-soft);
+  color: #93c5fd;
+}
+
+/* ── Form controls inside sections & modals ── */
+.page.dark-theme .main input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.page.dark-theme .main select,
+.page.dark-theme .main textarea,
+.page.dark-theme .main .search-input,
+.page.dark-theme .main .province-display,
+.page.dark-theme .main .payments-shell .payments-status-filter,
+.page.dark-theme .add-vehicle-overlay input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.page.dark-theme .add-vehicle-overlay select,
+.page.dark-theme .add-vehicle-overlay textarea,
+.page.dark-theme .modal-overlay input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.page.dark-theme .modal-overlay select,
+.page.dark-theme .modal-overlay textarea {
+  background: var(--sd-bg);
+  color: var(--sd-text);
+  border-color: var(--sd-border);
+}
+
+.page.dark-theme .main input[readonly],
+.page.dark-theme .main textarea[readonly] {
+  background: #172033;
+  color: var(--sd-muted);
+}
+
+.page.dark-theme .main input::placeholder,
+.page.dark-theme .main textarea::placeholder,
+.page.dark-theme .add-vehicle-overlay input::placeholder,
+.page.dark-theme .modal-overlay input::placeholder,
+.page.dark-theme .modal-overlay textarea::placeholder {
+  color: #64748b;
+}
+
+.page.dark-theme .main input:focus,
+.page.dark-theme .main select:focus,
+.page.dark-theme .main textarea:focus {
+  border-color: var(--sd-primary);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+}
+
+.page.dark-theme .main .slider {
+  background: var(--sd-border);
+}
+
+.page.dark-theme .main .switch input:checked + .slider {
+  background: var(--sd-primary);
+}
+
+/* ── Tabs, pills & secondary buttons ── */
+.page.dark-theme .main .tab-btn,
+.page.dark-theme .main .tab-pill,
+.page.dark-theme .main .toggle-read,
+.page.dark-theme .main .ghost-btn,
+.page.dark-theme .main .see-more-btn,
+.page.dark-theme .main .retry-btn,
+.page.dark-theme .main .btn-muted,
+.page.dark-theme .main .profile-btn.ghost,
+.page.dark-theme .main .gps-btn,
+.page.dark-theme .main .lang-btn,
+.page.dark-theme .main .action-btn.btn-view,
+.page.dark-theme .main .action-btn.btn-gold,
+.page.dark-theme .main .coupon-action.edit,
+.page.dark-theme .main .search-btn,
+.page.dark-theme .main .create-btn-sm {
+  background: var(--sd-surface);
+  border-color: var(--sd-border);
+  color: var(--sd-text);
+}
+
+.page.dark-theme .main .action-btn.btn-red {
+  background: transparent;
+  color: #f87171;
+  border-color: #f87171;
+}
+
+.page.dark-theme .main .tab-btn.active,
+.page.dark-theme .main .tab-pill.active,
+.page.dark-theme .main .lang-btn.active {
+  background: var(--sd-primary);
+  border-color: var(--sd-primary);
+  color: #ffffff;
+}
+
+.page.dark-theme .main .tab-btn:hover:not(.active),
+.page.dark-theme .main .tab-pill:hover:not(.active),
+.page.dark-theme .main .see-more-btn:hover,
+.page.dark-theme .main .ghost-btn:hover:not(:disabled),
+.page.dark-theme .main .btn-muted:hover:not(:disabled),
+.page.dark-theme .main .gps-btn:hover:not(:disabled),
+.page.dark-theme .main .action-btn.btn-view:hover:not(:disabled),
+.page.dark-theme .main .action-btn.btn-gold:hover:not(:disabled) {
+  background: var(--sd-raised);
+  color: var(--sd-strong);
+}
+
+/* Icon tints keep their hue but on a dark chip */
+.page.dark-theme .main .stat-icon--blue,
+.page.dark-theme .main .action-card-icon--blue,
+.page.dark-theme .main .stat-icon--purple,
+.page.dark-theme .main .action-card-icon--purple {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+}
+
+.page.dark-theme .main .stat-icon--green,
+.page.dark-theme .main .action-card-icon--green {
+  background: rgba(22, 163, 74, 0.18);
+  color: #4ade80;
+}
+
+.page.dark-theme .main .stat-icon--orange,
+.page.dark-theme .main .action-card-icon--orange {
+  background: rgba(217, 119, 6, 0.18);
+  color: #fbbf24;
+}
+
+/* ── Empty / loading / error states ── */
+.page.dark-theme .main .loading-state,
+.page.dark-theme .main .error-state,
+.page.dark-theme .main .empty-state,
+.page.dark-theme .main .empty-content,
+.page.dark-theme .main .feedback-empty,
+.page.dark-theme .main .settings-note {
+  color: var(--sd-muted);
+}
+
+.page.dark-theme .main .settings-note {
+  background: var(--sd-primary-soft);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+.page.dark-theme .dashboard-error-banner {
+  background: rgba(220, 38, 38, 0.12);
+  border-color: rgba(248, 113, 113, 0.4);
+  color: #fca5a5;
+}
+
+.page.dark-theme .dashboard-retry-btn {
+  background: transparent;
+  border-color: #f87171;
+  color: #fca5a5;
+}
+
+/* QR + avatar previews */
+.page.dark-theme .main .qr-preview {
+  background: var(--sd-bg);
+  border-color: var(--sd-border);
+}
+
+.page.dark-theme .main .shop-status-badge.is-inactive {
+  background: var(--sd-raised);
+  color: var(--sd-muted);
+}
+
+/* ── Modals (rendered inside .page, outside .main or nested) ── */
+.page.dark-theme .confirm-modal-card,
+.page.dark-theme .booking-detail-card,
+.page.dark-theme .detail-card,
+.page.dark-theme .booking-detail-vehicle,
+.page.dark-theme .confirm-modal-body,
+.page.dark-theme .modal-card,
+.page.dark-theme .modal-content,
+.page.dark-theme .modal-footer,
+.page.dark-theme .alert-modal,
+.page.dark-theme .shop-preview-card,
+.page.dark-theme .shop-preview-panel,
+.page.dark-theme .shop-preview-image,
+.page.dark-theme .upload-card,
+.page.dark-theme .upload-dropzone,
+.page.dark-theme .shop-modal-content,
+.page.dark-theme .create-shop-header,
+.page.dark-theme .original-review,
+.page.dark-theme .confirm-modal,
+.page.dark-theme .confirm-card,
+.page.dark-theme .highlight-chip,
+.page.dark-theme .photo-upload-area,
+.page.dark-theme .add-vehicle-content,
+.page.dark-theme .coupons-view .add-vehicle-modal,
+.page.dark-theme .coupons-view .form-card,
+.page.dark-theme .coupons-view .add-vehicle-footer,
+.page.dark-theme .coupons-view .delete-modal {
+  background: var(--sd-surface);
+  border-color: var(--sd-border);
+  color: var(--sd-text);
+}
+
+.page.dark-theme .confirm-modal-card h2,
+.page.dark-theme .booking-detail-card h3,
+.page.dark-theme .booking-detail-card h4,
+.page.dark-theme .modal-card h3,
+.page.dark-theme .modal-content h2,
+.page.dark-theme .alert-modal h3,
+.page.dark-theme .confirm-card .confirm-title,
+.page.dark-theme .shop-preview-card h4,
+.page.dark-theme .shop-preview-panel h3,
+.page.dark-theme .upload-card h3,
+.page.dark-theme .upload-title,
+.page.dark-theme .add-vehicle-header h2,
+.page.dark-theme .form-group label,
+.page.dark-theme .confirm-modal-detail,
+.page.dark-theme .review-text {
+  color: var(--sd-strong);
+}
+
+.page.dark-theme .confirm-modal-body p,
+.page.dark-theme .confirm-card .confirm-message,
+.page.dark-theme .confirm-card .confirm-note,
+.page.dark-theme .modal-card p,
+.page.dark-theme .alert-modal p,
+.page.dark-theme .upload-sub,
+.page.dark-theme .upload-card p,
+.page.dark-theme .shop-preview-card p,
+.page.dark-theme .shop-preview-panel p,
+.page.dark-theme .upload-placeholder p,
+.page.dark-theme .upload-placeholder span {
+  color: var(--sd-muted);
+}
+
+.page.dark-theme .confirm-cancel-btn,
+.page.dark-theme .confirm-card .confirm-btn--ghost,
+.page.dark-theme .discard-btn,
+.page.dark-theme .cancel-btn-modal,
+.page.dark-theme .booking-detail-close,
+.page.dark-theme .modal-content .close-btn,
+.page.dark-theme .myshop-page .close-btn,
+.page.dark-theme .add-vehicle-header .close-btn,
+.page.dark-theme .cancel-btn {
+  background: var(--sd-raised);
+  border-color: var(--sd-border);
+  color: var(--sd-text);
+}
+
+.page.dark-theme .confirm-modal-note {
+  background: rgba(217, 119, 6, 0.14);
+  border-color: rgba(251, 191, 36, 0.35);
+  color: #fbbf24;
+}
+
+/* ── Vehicles table (layout panel) ── */
+.page.dark-theme .status-badge.status-available {
+  background: rgba(22, 163, 74, 0.18);
+  color: #4ade80;
+}
+
+.page.dark-theme .status-badge.status-rented {
+  background: rgba(220, 38, 38, 0.18);
+  color: #f87171;
+}
+
+.page.dark-theme .status-badge.status-maintenance {
+  background: rgba(217, 119, 6, 0.18);
+  color: #fbbf24;
+}
+
+.page.dark-theme .filters input,
+.page.dark-theme .filters select {
+  background: var(--sd-surface);
+  color: var(--sd-text);
+  border-color: var(--sd-border);
+}
+
+.page.dark-theme .panel td button {
+  background: var(--sd-raised);
+  color: var(--sd-text);
+  border-color: var(--sd-border);
+}
+
+/* Error text keeps a readable red on dark surfaces */
+.page.dark-theme .main .error-text,
+.page.dark-theme .main .feedback.err,
+.page.dark-theme .main .error-state p,
+.page.dark-theme .main .owner-notifications .empty-state.error,
+.page.dark-theme .main .shop-error {
+  color: #f87171;
+}
+
+.page.dark-theme .main .feedback.err {
+  background: rgba(220, 38, 38, 0.12);
+}
+
+/* ── Gaps found while testing: panels that stayed white in dark mode ── */
+.page.dark-theme .bookings-page,
+.page.dark-theme .bookings-panel,
+.page.dark-theme .booking-list-wrap,
+.page.dark-theme .search-row,
+.page.dark-theme .settings-card,
+.page.dark-theme .form-grid,
+.page.dark-theme .notify-box,
+.page.dark-theme .shop-cover-placeholder,
+.page.dark-theme .qr-preview {
+  background: var(--sd-surface);
+  border-color: var(--sd-border);
+  color: var(--sd-text);
+}
+
+.page.dark-theme .settings-card .field,
+.page.dark-theme .form-grid .field {
+  background: var(--sd-raised);
+  border-color: var(--sd-border);
+  color: var(--sd-text);
+}
+
+.page.dark-theme .field label,
+.page.dark-theme .field .label,
+.page.dark-theme .settings-card h2,
+.page.dark-theme .settings-card h3,
+.page.dark-theme .bookings-panel h1,
+.page.dark-theme .bookings-panel h2 {
+  color: var(--sd-strong);
+}
+
+.page.dark-theme .search-input,
+.page.dark-theme .field input,
+.page.dark-theme .field textarea,
+.page.dark-theme .field select {
+  background: var(--sd-bg);
+  border-color: var(--sd-border);
+  color: var(--sd-text);
+}
+
+.page.dark-theme .action-btn.btn-view,
+.page.dark-theme .action-btn.btn-red {
+  background: transparent;
+}
+
+.page.dark-theme .action-btn.btn-view {
+  color: var(--sd-text);
+  border-color: var(--sd-border);
+}
+
+.page.dark-theme table th {
+  background: var(--sd-raised);
+  color: var(--sd-muted);
+  border-color: var(--sd-border);
+}
+
+.page.dark-theme .lang-switcher__btn--active {
+  background: var(--sd-primary);
+  color: #fff;
+}
+
+.page.dark-theme .price-value {
+  background: rgba(37, 99, 235, 0.18);
+  color: #bfdbfe;
+}

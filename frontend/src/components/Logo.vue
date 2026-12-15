@@ -80,7 +80,7 @@ const logoClass = computed(() => [
   font-size: 0.65rem;
   letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: #6b7280;
+  color: #64748b;
 }
 
 .app-logo__image {

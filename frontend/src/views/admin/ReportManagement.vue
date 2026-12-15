@@ -1,17 +1,18 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { useAdminStore } from '../../stores/adminStore.js'
-import { useToast } from '../../composables/useToast.js'
+import { useI18n } from 'vue-i18n'
+import { useAdminStore, isRevenueBooking } from '../../stores/adminStore.js'
 
 const admin = useAdminStore()
-const toast = useToast()
 const route = useRoute()
+const { t } = useI18n()
+const LAST_PAYOUT_KEY = 'chong_choul_last_payout_date'
 
 const ALL_CATEGORIES = 'All categories'
 const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-const distributionColors = ['#1DA1F2', '#1F7BFF', '#2BC96B', '#FF9F1C', '#7A9CC6']
-const statusColors = { Ready: '#27C265', Review: '#F97316', 'On Hold': '#EF4444' }
+const distributionColors = ['#0ea5e9', '#2563eb', '#16a34a', '#d97706', '#94a3b8']
+const statusColors = { Ready: '#16a34a', Review: '#d97706', 'On Hold': '#dc2626' }
 
 const selectedCategory = ref(ALL_CATEGORIES)
 const chartReady = ref(false)
@@ -23,7 +24,7 @@ const hoveredBarIndex = ref(null)
 const hoveredDonutName = ref('')
 
 const isFinancialRoute = computed(() => route.path.startsWith('/admin/financials'))
-const pageTitle = computed(() => (isFinancialRoute.value ? 'Financials Management' : 'Report Management'))
+const pageTitle = computed(() => (isFinancialRoute.value ? t('financialManagement') : t('reportManagement')))
 
 const money0 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
 const money2 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -35,18 +36,27 @@ const parseDate = (value) => {
 }
 
 const normalizeCategory = (raw) => {
+  // Same mapping as the Financials page so both pages agree.
   const text = String(raw || '').toLowerCase()
-  if (text.includes('motor')) return 'Motorbike Rental'
-  if (text.includes('car')) return 'Car Rental'
+  if (text.includes('motor') || text.includes('moto') || text.includes('scooter')) return 'Motorbike Rental'
   if (text.includes('bicycle') || text.includes('cycle')) return 'Bicycle'
-  return text ? String(raw) : 'Other'
+  if (text.includes('car')) return 'Car Rental'
+  if (text.includes('bike')) return 'Motorbike Rental'
+  return 'Other'
 }
 
+// Only revenue bookings reach here (paid / confirmed / completed).
+// Paid & completed are ready for payout; confirmed rentals are still in progress.
 const bookingStatus = (booking) => {
-  const status = String(booking.payout_status || booking.status || '').toLowerCase()
-  if (status.includes('hold') || status.includes('dispute') || status.includes('reject') || status.includes('cancel')) return 'On Hold'
-  if (status.includes('review') || status.includes('pending') || status.includes('await')) return 'Review'
+  const payout = String(booking.payout_status || '').toLowerCase()
+  if (payout.includes('hold') || payout.includes('dispute')) return 'On Hold'
+  if (String(booking.status || '').toLowerCase() === 'confirmed') return 'Review'
   return 'Ready'
+}
+const statusLabel = (status) => {
+  if (status === 'Review') return t('adminPanel.reports.statusInProgress')
+  if (status === 'On Hold') return t('adminPanel.reports.statusOnHold')
+  return t('adminPanel.reports.statusReady')
 }
 
 const shopsById = computed(() => {
@@ -56,9 +66,16 @@ const shopsById = computed(() => {
   return map
 })
 
+const vehiclesById = computed(() => {
+  const map = new Map()
+  ;(admin.state.vehicles || []).forEach((vehicle) => map.set(String(vehicle.id), vehicle))
+  return map
+})
+
 const bookings = computed(() => {
-  const rows = admin.state.bookings || []
+  const rows = (admin.state.bookings || []).filter(isRevenueBooking)
   return rows.map((booking) => {
+    const vehicle = booking.vehicle || vehiclesById.value.get(String(booking.vehicle_id || ''))
     const shop = shopsById.value.get(String(booking.shop_id || booking.shopId || ''))
     const amount = Number(
       booking.total_amount ??
@@ -78,59 +95,28 @@ const bookings = computed(() => {
       _commission: commission,
       _net: Math.max(0, amount - commission),
       _date: date,
-      _category: normalizeCategory(shop?.category || shop?.type || shop?.vehicle_type),
+      _category: normalizeCategory(vehicle?.type || vehicle?.vehicle_type || booking.vehicle_type),
       _status: bookingStatus(booking)
     }
   })
 })
 
-const visibleCategoryOrder = ['Motorbike Rental', 'Car Rental', 'Bicycle']
+const visibleCategoryOrder = ['Motorbike Rental', 'Car Rental', 'Bicycle', 'Other']
 const categoryColors = {
-  'Motorbike Rental': '#1F7BFF',
-  'Car Rental': '#1DA1F2',
-  Bicycle: '#2BC96B'
+  'Motorbike Rental': '#2563eb',
+  'Car Rental': '#0ea5e9',
+  Bicycle: '#16a34a',
+  Other: '#94a3b8'
 }
-const fallbackCategoryAmounts = {
-  'Motorbike Rental': 2800,
-  'Car Rental': 4000,
-  Bicycle: 800
-}
-const fallbackCategoryShops = {
-  'Motorbike Rental': 2,
-  'Car Rental': 2,
-  Bicycle: 1
-}
-const fallbackPeriodLabels = ['Aug 1-15', 'Aug 16-31', 'Sep 1-15', 'Sep 16-30', 'Oct 1-15', 'Oct 16-31']
-const fallbackCategoryProfiles = {
-  'Motorbike Rental': [1200, 1260, 1580, 1490, 2110, 2800],
-  'Car Rental': [1450, 1360, 1710, 1630, 2330, 4000],
-  Bicycle: [210, 260, 320, 390, 530, 800]
-}
-const categoryTargetMax = {
-  'Motorbike Rental': 2800,
-  'Car Rental': 4000,
-  Bicycle: 800
-}
-const fallbackAllCategoryAmount = Object.values(fallbackCategoryAmounts).reduce((sum, amount) => sum + amount, 0)
 const spinnerColors = {
-  [ALL_CATEGORIES]: '#165DFF',
-  'Motorbike Rental': '#1F7BFF',
-  'Car Rental': '#28A5F5',
-  Bicycle: '#2BC96B'
+  [ALL_CATEGORIES]: '#1d4ed8',
+  ...categoryColors
 }
+
+const hasData = computed(() => bookings.value.length > 0)
 
 const distributionData = computed(() => {
   const rows = bookings.value
-  if (!rows.length) {
-    const total = fallbackAllCategoryAmount || 1
-    return visibleCategoryOrder.map((name, idx) => ({
-      name,
-      amount: fallbackCategoryAmounts[name] || 0,
-      rows: [],
-      share: (fallbackCategoryAmounts[name] || 0) / total,
-      color: categoryColors[name] || distributionColors[idx % distributionColors.length]
-    }))
-  }
   const grouped = new Map()
   rows.forEach((row) => {
     if (!grouped.has(row._category)) grouped.set(row._category, { name: row._category, amount: 0, rows: [] })
@@ -170,19 +156,8 @@ const monthlyBookings = computed(() => {
 })
 const monthlyCategoryData = computed(() => {
   const rows = monthlyBookings.value
-  if (!rows.length) {
-    return [
-      { name: ALL_CATEGORIES, amount: fallbackAllCategoryAmount, rows: [], color: spinnerColors[ALL_CATEGORIES] },
-      ...visibleCategoryOrder.map((name) => ({
-        name,
-        amount: fallbackCategoryAmounts[name] || 0,
-        rows: [],
-        color: spinnerColors[name] || categoryColors[name] || '#1F7BFF'
-      }))
-    ]
-  }
   const grouped = new Map()
-  visibleCategoryOrder.forEach((name) => grouped.set(name, { name, amount: 0, rows: [], color: spinnerColors[name] || categoryColors[name] || '#1F7BFF' }))
+  visibleCategoryOrder.forEach((name) => grouped.set(name, { name, amount: 0, rows: [], color: spinnerColors[name] || categoryColors[name] || '#2563eb' }))
   rows.forEach((row) => {
     if (!grouped.has(row._category)) return
     const item = grouped.get(row._category)
@@ -196,34 +171,10 @@ const monthlyCategoryData = computed(() => {
     ...categories
   ].map((item) => ({ ...item, amount: Math.round(item.amount || 0) }))
 })
-const buildFallbackSeries = (category) => {
-  const commissionRate = Number(admin.state.commission_rate || 0.15)
-
-  const allValues = fallbackPeriodLabels.map((_, idx) => {
-    return Object.keys(fallbackCategoryProfiles).reduce((sum, key) => sum + (fallbackCategoryProfiles[key][idx] || 0), 0)
-  })
-  const profile = category === ALL_CATEGORIES
-    ? allValues
-    : (fallbackCategoryProfiles[category] || fallbackCategoryProfiles.Bicycle)
-
-  return fallbackPeriodLabels.map((label, idx) => {
-    const earnings = Number(profile[idx] || 0)
-    const commission = Math.round(earnings * commissionRate)
-    return {
-      label,
-      earnings,
-      commission,
-      net: Math.max(0, earnings - commission),
-      rows: []
-    }
-  })
-}
-
 const halfLabel = (date) => date.getDate() <= 15 ? `${monthNames[date.getMonth()]} 1-15` : `${monthNames[date.getMonth()]} 16-${new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate()}`
 
 const earningsSeries = computed(() => {
   const rows = filteredBookings.value
-  if (!rows.length) return buildFallbackSeries(selectedCategory.value)
   const dates = rows.map((row) => row._date).filter(Boolean).sort((a, b) => b.getTime() - a.getTime())
   const ref = dates[0] || new Date()
   const labels = []
@@ -246,7 +197,6 @@ const earningsSeries = computed(() => {
   return labels.map((label) => grouped.get(label))
 })
 
-const fallbackTrend = [420, 560, 360, 780, 540, 980, 340, 6200]
 const trendSeries = computed(() => {
   const rows = filteredBookings.value
   const dated = rows.filter((row) => row._date).sort((a, b) => b._date.getTime() - a._date.getTime())
@@ -257,7 +207,6 @@ const trendSeries = computed(() => {
     start.setDate(start.getDate() - (i * 7))
     points.push({ label: `${monthNames[start.getMonth()]} ${start.getDate()}`, amount: 0, rows: [] })
   }
-  if (!rows.length && selectedCategory.value === ALL_CATEGORIES) return points.map((point, idx) => ({ ...point, amount: fallbackTrend[idx] }))
   dated.forEach((row) => {
     const diff = Math.floor((ref.getTime() - row._date.getTime()) / 86400000)
     const index = 7 - Math.floor(diff / 7)
@@ -270,13 +219,6 @@ const trendSeries = computed(() => {
 
 const statusData = computed(() => {
   const rows = filteredBookings.value
-  if (!rows.length && selectedCategory.value === ALL_CATEGORIES) {
-    return [
-      { status: 'Ready', percentage: 60, amount: 60, rows: [], color: statusColors.Ready },
-      { status: 'Review', percentage: 20, amount: 20, rows: [], color: statusColors.Review },
-      { status: 'On Hold', percentage: 20, amount: 20, rows: [], color: statusColors['On Hold'] }
-    ]
-  }
   const groups = {
     Ready: { status: 'Ready', amount: 0, rows: [], color: statusColors.Ready },
     Review: { status: 'Review', amount: 0, rows: [], color: statusColors.Review },
@@ -287,8 +229,10 @@ const statusData = computed(() => {
     groups[row._status].rows.push(row)
   })
   const ordered = [groups.Ready, groups.Review, groups['On Hold']]
-  const total = ordered.reduce((sum, item) => sum + item.amount, 0) || 1
+  const sum = ordered.reduce((acc, item) => acc + item.amount, 0)
+  const total = sum || 1
   return ordered.map((item, idx) => {
+    if (!sum) return { ...item, percentage: 0 }
     if (idx === 2) return { ...item, percentage: Math.max(0, 100 - Math.round((ordered[0].amount / total) * 100) - Math.round((ordered[1].amount / total) * 100)) }
     return { ...item, percentage: Math.round((item.amount / total) * 100) }
   })
@@ -297,10 +241,7 @@ const statusData = computed(() => {
 const niceMax = (value, floor = 1000) => value > 0 ? Math.ceil(value / (value < 2000 ? 250 : 500)) * (value < 2000 ? 250 : 500) : floor
 const barMax = computed(() => {
   const raw = Math.max(...earningsSeries.value.flatMap((row) => [row.earnings, row.commission, row.net]), 0)
-  const baseline = selectedCategory.value === ALL_CATEGORIES
-    ? Math.max(...Object.values(categoryTargetMax))
-    : (categoryTargetMax[selectedCategory.value] || 0)
-  return niceMax(Math.max(raw, baseline))
+  return niceMax(raw)
 })
 const trendMax = computed(() => niceMax(Math.max(...trendSeries.value.map((row) => row.amount), 0), 500))
 
@@ -332,14 +273,12 @@ const selectedShare = computed(() => {
 
 const selectedCategoryTitle = computed(() => selectedCategory.value === ALL_CATEGORIES ? 'All categories' : selectedCategory.value)
 const totalNetAmount = computed(() => {
-  if (!bookings.value.length) return fallbackAllCategoryAmount
   return Math.round(bookings.value.reduce((sum, row) => sum + row._net, 0))
 })
 const categoryMetrics = computed(() => {
   const items = distributionData.value.map((item) => {
     const uniqueShops = new Set((item.rows || []).map((row) => String(row._shop?.id || row.shop_id || row.shopId || '')).filter(Boolean))
-    const fallbackCount = fallbackCategoryShops[item.name] || 0
-    const shopsCount = item.rows?.length ? uniqueShops.size : fallbackCount
+    const shopsCount = uniqueShops.size
     return {
       name: item.name,
       amount: Math.round(item.amount || 0),
@@ -354,8 +293,8 @@ const categoryMetrics = computed(() => {
     {
       name: ALL_CATEGORIES,
       amount: allAmount,
-      shopsCount: allShops.size || Object.values(fallbackCategoryShops).reduce((sum, count) => sum + count, 0),
-      color: '#1F7BFF'
+      shopsCount: allShops.size,
+      color: '#2563eb'
     },
     ...items
   ]
@@ -368,6 +307,7 @@ const categoryCircleFilters = computed(() => {
     if (name === 'Motorbike Rental') return 'MOTO'
     if (name === 'Car Rental') return 'CAR'
     if (name === 'Bicycle') return 'BIKE'
+    if (name === 'Other') return 'OTHER'
     return String(name).slice(0, 4).toUpperCase()
   }
   return [ALL_CATEGORIES, ...visibleCategoryOrder].map((name) => {
@@ -376,7 +316,7 @@ const categoryCircleFilters = computed(() => {
       name,
       short: shortName(name),
       amount: Math.round(item?.amount || 0),
-      color: item?.color || spinnerColors[name] || categoryColors[name] || '#1F7BFF'
+      color: item?.color || spinnerColors[name] || categoryColors[name] || '#2563eb'
     }
   })
 })
@@ -388,12 +328,8 @@ const activeCategoryMetric = computed(() => {
 
 const kpiPendingAmount = computed(() => activeCategoryMetric.value.amount || 0)
 const kpiShopsToPay = computed(() => activeCategoryMetric.value.shopsCount || 0)
-const kpiLastPayout = computed(() => {
-  const dates = bookings.value.map((row) => row._date).filter(Boolean).sort((a, b) => b.getTime() - a.getTime())
-  const date = dates[0]
-  if (!date) return 'Oct 15, 2024'
-  return `${monthNames[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}`
-})
+// Last payout recorded on the Financials page (stored in this browser only).
+const kpiLastPayout = ref(localStorage.getItem(LAST_PAYOUT_KEY) || '—')
 
 const donutTooltipData = computed(() => {
   if (!hoveredDonutName.value) return null
@@ -430,7 +366,7 @@ const openDetail = (title, subtitle, rows) => {
     id: row.id || '-',
     shop: row._shop?.name || row.shop_name || `Booking #${row.id || '-'}`,
     category: row._category,
-    status: row._status,
+    status: statusLabel(row._status),
     date: row._date ? `${monthNames[row._date.getMonth()]} ${row._date.getDate()}, ${row._date.getFullYear()}` : '-',
     gross: row._amount,
     commission: row._commission,
@@ -453,17 +389,19 @@ const showCategoryDetail = (category) => {
 }
 const showPeriodDetail = (period, metric) => openDetail(`${period.label} - ${metric}`, `${period.rows.length} booking record(s) in ${selectedCategory.value}`, period.rows)
 const showTrendDetail = (point) => openDetail(`Pending Trend - ${point.label}`, `${point.rows.length} booking record(s)`, point.rows)
-const showStatusDetail = (item) => openDetail(`Payout Status - ${item.status}`, `${item.rows.length} booking record(s)`, item.rows)
+const showStatusDetail = (item) => openDetail(`Payout Status - ${statusLabel(item.status)}`, `${item.rows.length} booking record(s)`, item.rows)
 const showBarTooltip = (idx) => { hoveredBarIndex.value = idx }
 const hideBarTooltip = () => { hoveredBarIndex.value = null }
 const showDonutTooltip = (name) => { hoveredDonutName.value = name }
 const hideDonutTooltip = () => { hoveredDonutName.value = '' }
 
+const retryLoad = () => admin.load({ force: true }).catch(() => {})
+
 onMounted(async () => {
   try {
     await admin.load()
   } catch {
-    toast.error('Unable to load report data')
+    // load() records failures in admin.loadError; the banner shows them.
   } finally {
     await nextTick()
     requestAnimationFrame(() => { chartReady.value = true })
@@ -476,6 +414,15 @@ onMounted(async () => {
     <header class="report-head">
       <h1>{{ pageTitle }}</h1>
     </header>
+
+    <div v-if="admin.loadError" class="admin-state-banner" role="alert">
+      <span>{{ $t('adminPanel.common.loadFailed', { error: admin.loadError }) }}</span>
+      <button type="button" class="btn btn-ghost" :disabled="admin.isLoading" @click="retryLoad">{{ $t('adminPanel.common.retry') }}</button>
+    </div>
+    <div v-if="admin.isLoading && !admin.hasLoaded" class="admin-state-loading" role="status">
+      <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
+      <span>{{ $t('adminPanel.common.loading') }}</span>
+    </div>
 
     <section class="report-card category-overview">
       <div class="category-overview-head">
@@ -525,30 +472,36 @@ onMounted(async () => {
           <span class="kpi-label">{{ $t('lastPayoutDate2') }}</span>
           <span class="kpi-icon">*</span>
         </div>
-        <div class="kpi-value">{{ kpiLastPayout }} <small>{{ $t('live') }}</small></div>
+        <div class="kpi-value">{{ kpiLastPayout }}</div>
       </article>
     </section>
-        <div class="report-grid">
+    <section v-if="!hasData && admin.hasLoaded" class="report-card report-empty" role="status">
+      <i class="fa-solid fa-chart-column" aria-hidden="true"></i>
+      <h2>{{ $t('adminPanel.reports.emptyTitle') }}</h2>
+      <p>{{ $t('adminPanel.reports.emptyText') }}</p>
+    </section>
+
+    <div v-if="hasData" class="report-grid">
       <article class="report-card span-2">
         <div class="card-head">
           <h2>{{ $t('totalEarningsNetPayoutsLast6Periods') }}</h2>
         </div>
         <svg class="chart-svg earnings-svg" viewBox="0 0 760 320" @mouseleave="hideBarTooltip">
           <line v-for="n in 5" :key="`by-${n}`" x1="56" :y1="18 + (n - 1) * 62.5" x2="740" :y2="18 + (n - 1) * 62.5"
-            stroke="#E5E7EB" stroke-dasharray="4 4" />
+            stroke="#e2e8f0" stroke-dasharray="4 4" />
           <text v-for="n in 5" :key="`bl-${n}`" x="48" :y="24 + (5 - n) * 62.5" class="axis-label" text-anchor="end">{{
             money0.format((barMax / 4) * (n - 1)) }}</text>
           <g v-for="(row, idx) in earningsSeries" :key="row.label" @mouseenter="showBarTooltip(idx)">
             <rect :x="72 + idx * 113" :y="268 - ((row.earnings / barMax) * 250)" width="18"
-              :height="(row.earnings / barMax) * 250" fill="#1F7BFF" class="bar-shape"
+              :height="(row.earnings / barMax) * 250" fill="#2563eb" class="bar-shape"
               :style="{ animationDelay: `${chartReady ? idx * 80 : 0}ms`, transformOrigin: `${72 + idx * 113 + 9}px 268px` }"
               @click="showPeriodDetail(row, 'Total Earnings')" />
             <rect :x="95 + idx * 113" :y="268 - ((row.commission / barMax) * 250)" width="18"
-              :height="(row.commission / barMax) * 250" fill="#F97316" class="bar-shape"
+              :height="(row.commission / barMax) * 250" fill="#d97706" class="bar-shape"
               :style="{ animationDelay: `${chartReady ? idx * 80 : 0}ms`, transformOrigin: `${95 + idx * 113 + 9}px 268px` }"
               @click="showPeriodDetail(row, 'Platform Commission')" />
             <rect :x="118 + idx * 113" :y="268 - ((row.net / barMax) * 250)" width="18"
-              :height="(row.net / barMax) * 250" fill="#2BC96B" class="bar-shape"
+              :height="(row.net / barMax) * 250" fill="#16a34a" class="bar-shape"
               :style="{ animationDelay: `${chartReady ? idx * 80 : 0}ms`, transformOrigin: `${118 + idx * 113 + 9}px 268px` }"
               @click="showPeriodDetail(row, 'Net Payout')" />
             <rect :x="66 + idx * 113" y="18" width="70" height="260" fill="transparent" class="bar-hover-hit" />
@@ -574,7 +527,7 @@ onMounted(async () => {
         </div>
         <div class="donut-wrap" @mouseleave="hideDonutTooltip">
           <svg class="chart-svg" viewBox="0 0 220 220">
-            <circle cx="110" cy="110" r="72" fill="none" stroke="#E5E7EB" stroke-width="16" />
+            <circle cx="110" cy="110" r="72" fill="none" stroke="#e2e8f0" stroke-width="16" />
             <g transform="rotate(-90 110 110)">
               <circle v-for="segment in distributionSegments" :key="segment.name" cx="110" cy="110" r="72" fill="none"
                 :stroke="segment.color" stroke-width="16" stroke-linecap="round" class="donut-segment"
@@ -629,16 +582,16 @@ onMounted(async () => {
         </div>
         <svg class="chart-svg" viewBox="0 0 760 300">
           <line v-for="n in 5" :key="`ly-${n}`" x1="56" :y1="18 + (n - 1) * 58.5" x2="740" :y2="18 + (n - 1) * 58.5"
-            stroke="#E5E7EB" stroke-dasharray="4 4" />
+            stroke="#e2e8f0" stroke-dasharray="4 4" />
           <text v-for="n in 5" :key="`ll-${n}`" x="48" :y="24 + (5 - n) * 58.5" class="axis-label" text-anchor="end">{{
             money0.format((trendMax / 4) * (n - 1)) }}</text>
           <path
             :d="`M 56 252 ${trendSeries.map((point, idx) => `L ${56 + idx * 97.7} ${252 - ((point.amount / trendMax) * 234)}`).join(' ')}`"
-            fill="none" stroke="#1F7BFF" stroke-width="3" stroke-linecap="round" class="line-main"
+            fill="none" stroke="#2563eb" stroke-width="3" stroke-linecap="round" class="line-main"
             :style="{ strokeDasharray: 1800, strokeDashoffset: chartReady ? 0 : 1800 }" />
           <path
             :d="`M 56 252 ${trendSeries.map((point, idx) => `L ${56 + idx * 97.7} ${252 - ((point.amount / trendMax) * 234)}`).join(' ')} L 740 252 Z`"
-            fill="rgba(31, 123, 255, 0.15)" class="line-area" />
+            fill="rgba(37, 99, 235, 0.15)" class="line-area" />
           <g v-for="(point, idx) in trendSeries" :key="point.label">
             <circle :cx="56 + idx * 97.7" :cy="252 - ((point.amount / trendMax) * 234)" r="5" class="line-point"
               :style="{ animationDelay: `${idx * 100}ms` }" @click="showTrendDetail(point)" />
@@ -653,7 +606,7 @@ onMounted(async () => {
         </div>
         <div class="status-wrap">
           <svg class="chart-svg" viewBox="0 0 190 190">
-            <circle cx="95" cy="95" r="56" fill="none" stroke="#E5E7EB" stroke-width="16" />
+            <circle cx="95" cy="95" r="56" fill="none" stroke="#e2e8f0" stroke-width="16" />
             <g transform="rotate(-90 95 95)">
               <circle v-for="segment in statusSegments" :key="segment.status" cx="95" cy="95" r="56" fill="none"
                 :stroke="segment.color" stroke-width="16" stroke-linecap="round" class="status-segment"
@@ -666,7 +619,7 @@ onMounted(async () => {
           <button v-for="item in statusData" :key="item.status" type="button" class="status-item"
             @click="showStatusDetail(item)">
             <span class="dot" :style="{ backgroundColor: item.color }"></span>
-            <span class="status-name">{{ item.status }}</span>
+            <span class="status-name">{{ statusLabel(item.status) }}</span>
             <span class="status-value">{{ item.percentage }}%</span>
           </button>
         </div>
@@ -680,7 +633,9 @@ onMounted(async () => {
               <h3>{{ detailTitle }}</h3>
               <p>{{ detailSubtitle }}</p>
             </div>
-            <button class="close-btn" type="button" @click="closeDetail">x</button>
+            <button class="close-btn" type="button" :aria-label="$t('adminPanel.common.close')" @click="closeDetail">
+              <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
           </div>
           <div v-if="detailRows.length === 0" class="detail-empty">{{ $t('noRecordsFoundForThisChartSegment') }}</div>
           <div v-else class="detail-table-wrap">
@@ -716,15 +671,42 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.report-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 40px 20px;
+  text-align: center;
+  color: #64748b;
+}
+
+.report-empty i {
+  font-size: 1.75rem;
+  color: #94a3b8;
+}
+
+.report-empty h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  color: #0f172a;
+}
+
+.report-empty p {
+  margin: 0;
+  max-width: 420px;
+  font-size: 0.9rem;
+}
+
 .report-page {
-  --bg: #f6f9ff;
+  --bg: #f8fafc;
   --card: #fff;
-  --stroke: #e6ebf3;
-  --text: #153252;
-  --muted: #5f7189;
-  --primary: #1f7bff;
-  --success: #2bc96b;
-  --warning: #f97316;
+  --stroke: #e2e8f0;
+  --text: #0f172a;
+  --muted: #64748b;
+  --primary: #2563eb;
+  --success: #16a34a;
+  --warning: #d97706;
   --radius: 16px;
   font-family: var(--font-sans);
   color: var(--text);
@@ -756,7 +738,7 @@ onMounted(async () => {
 .category-overview-head h2 {
   margin: 0;
   font-size: 1.2rem;
-  color: #1f3657;
+  color: #1e293b;
 }
 
 .active-filter {
@@ -765,7 +747,7 @@ onMounted(async () => {
 }
 
 .active-filter strong {
-  color: #1f3657;
+  color: #1e293b;
 }
 
 .category-metric-grid {
@@ -775,8 +757,8 @@ onMounted(async () => {
 }
 
 .metric-card {
-  border: 1px solid #d8e1ef;
-  background: #f8fbff;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
   border-radius: 14px;
   text-align: left;
   padding: .72rem .8rem;
@@ -789,10 +771,10 @@ onMounted(async () => {
 }
 
 .metric-card.active {
-  background: linear-gradient(135deg, #1f7bff, #0f6be8);
-  border-color: #1f7bff;
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+  border-color: #2563eb;
   color: #fff;
-  box-shadow: 0 14px 26px rgba(31, 123, 255, 0.24);
+  box-shadow: 0 14px 26px rgba(37, 99, 235, 0.24);
 }
 
 .metric-title {
@@ -800,7 +782,7 @@ onMounted(async () => {
   letter-spacing: .2em;
   font-size: .78rem;
   font-weight: 700;
-  color: #56708f;
+  color: #64748b;
   display: inline-flex;
   align-items: center;
   gap: .4rem;
@@ -834,7 +816,7 @@ onMounted(async () => {
 }
 
 .metric-sub strong {
-  color: #1f3657;
+  color: #1e293b;
 }
 
 .metric-card.active .metric-sub,
@@ -876,8 +858,8 @@ onMounted(async () => {
   border-radius: 10px;
   display: grid;
   place-items: center;
-  background: #eaf2ff;
-  color: #1f7bff;
+  background: #eff6ff;
+  color: #2563eb;
   font-weight: 800;
 }
 
@@ -886,12 +868,12 @@ onMounted(async () => {
   font-size: 2.3rem;
   line-height: 1;
   font-weight: 700;
-  color: #233f62;
+  color: #1e293b;
 }
 
 .kpi-value small {
   font-size: 1rem;
-  color: #8a9cb2;
+  color: #94a3b8;
   margin-left: .2rem;
 }
 
@@ -929,7 +911,7 @@ onMounted(async () => {
 .card-head h2 {
   margin: 0;
   font-size: 1.1rem;
-  color: #1f3657
+  color: #1e293b
 }
 
 .chart-svg {
@@ -939,7 +921,7 @@ onMounted(async () => {
 
 .axis-label {
   font-size: 12px;
-  fill: #6b7f98;
+  fill: #64748b;
   font-weight: 500
 }
 
@@ -980,19 +962,19 @@ onMounted(async () => {
 }
 
 .tooltip-net {
-  fill: #22c55e;
+  fill: #16a34a;
   font-size: 12px;
   font-weight: 600;
 }
 
 .tooltip-commission {
-  fill: #f97316;
+  fill: #d97706;
   font-size: 12px;
   font-weight: 600;
 }
 
 .tooltip-earnings {
-  fill: #3b82f6;
+  fill: #2563eb;
   font-size: 12px;
   font-weight: 700;
 }
@@ -1007,8 +989,8 @@ onMounted(async () => {
 
 .legend-chip {
   border: none;
-  background: #eef4ff;
-  color: #2f4460;
+  background: #eff6ff;
+  color: #1e293b;
   font-weight: 600;
   font-size: .8rem;
   border-radius: 999px;
@@ -1064,15 +1046,15 @@ onMounted(async () => {
 }
 
 .circle-filter-btn.active .circle-filter-core {
-  background: #eef6ff;
-  box-shadow: 0 8px 18px rgba(31, 123, 255, 0.26);
+  background: #eff6ff;
+  box-shadow: 0 8px 18px rgba(37, 99, 235, 0.26);
 }
 
 .circle-filter-core {
   width: 44px;
   height: 44px;
   border-radius: 999px;
-  border: 2px solid #1f7bff;
+  border: 2px solid #2563eb;
   display: grid;
   place-items: center;
   font-size: .64rem;
@@ -1157,18 +1139,18 @@ onMounted(async () => {
 }
 
 .category-chip.muted {
-  color: #47617f;
-  background: #eef2f7
+  color: #334155;
+  background: #e2e8f0
 }
 
 .category-chip.all {
-  color: #34506f;
+  color: #334155;
 }
 
 .category-chip.active {
-  box-shadow: 0 8px 18px rgba(31, 123, 255, .24);
+  box-shadow: 0 8px 18px rgba(37, 99, 235, .24);
   transform: translateY(-1px);
-  border-color: rgba(31, 123, 255, .35)
+  border-color: rgba(37, 99, 235, .35)
 }
 
 .line-main {
@@ -1182,7 +1164,7 @@ onMounted(async () => {
 }
 
 .line-point {
-  fill: #1f7bff;
+  fill: #2563eb;
   stroke: #fff;
   stroke-width: 2;
   cursor: pointer;
@@ -1191,7 +1173,7 @@ onMounted(async () => {
 }
 
 .line-point:hover {
-  fill: #0b63df
+  fill: #1d4ed8
 }
 
 .status-wrap {
@@ -1221,7 +1203,7 @@ onMounted(async () => {
   align-items: center;
   column-gap: .6rem;
   padding: .34rem .2rem;
-  color: #2f4768;
+  color: #1e293b;
   cursor: pointer;
   font-weight: 500
 }
@@ -1250,7 +1232,7 @@ onMounted(async () => {
   max-height: 85vh;
   overflow: hidden;
   border-radius: 16px;
-  border: 1px solid #d9e4f3;
+  border: 1px solid #e2e8f0;
   background: #fff;
   box-shadow: 0 20px 48px rgba(7, 19, 34, .28)
 }
@@ -1260,7 +1242,7 @@ onMounted(async () => {
   justify-content: space-between;
   align-items: flex-start;
   gap: .75rem;
-  border-bottom: 1px solid #e5ecf6;
+  border-bottom: 1px solid #e2e8f0;
   padding: .9rem 1rem
 }
 
@@ -1271,14 +1253,14 @@ onMounted(async () => {
 
 .detail-head p {
   margin: .2rem 0 0;
-  color: #61748d;
+  color: #64748b;
   font-size: .9rem
 }
 
 .close-btn {
   border: none;
-  background: #edf2fa;
-  color: #254566;
+  background: #f1f5f9;
+  color: #334155;
   font-weight: 700;
   width: 32px;
   height: 32px;
@@ -1288,7 +1270,7 @@ onMounted(async () => {
 
 .detail-empty {
   padding: 1rem;
-  color: #61748d
+  color: #64748b
 }
 
 .detail-table-wrap {
@@ -1304,7 +1286,7 @@ onMounted(async () => {
 
 .detail-table th,
 .detail-table td {
-  border-bottom: 1px solid #edf2fa;
+  border-bottom: 1px solid #f1f5f9;
   padding: .62rem .7rem;
   text-align: left;
   white-space: nowrap
@@ -1313,13 +1295,13 @@ onMounted(async () => {
 .detail-table th {
   position: sticky;
   top: 0;
-  background: #f7faff;
+  background: #f8fafc;
   z-index: 1;
-  color: #3b5575
+  color: #334155
 }
 
 .detail-table tbody tr:hover {
-  background: #fbfdff
+  background: #f8fafc
 }
 
 .modal-fade-enter-active,

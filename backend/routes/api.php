@@ -67,6 +67,7 @@ Route::middleware(['auth:sanctum', 'role:admin'])->group(function () {
     Route::apiResource('categories', CategoryController::class);
     Route::apiResource('cities', CityController::class)->except(['index']);
     Route::get('admin/stats', [AdminController::class, 'stats']);
+    Route::get('admin/coupons', [CouponController::class, 'adminIndex']);
 });
 
 // Public cities endpoint - needed for dropdowns in shop creation forms

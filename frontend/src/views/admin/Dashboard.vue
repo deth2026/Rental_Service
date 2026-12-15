@@ -64,13 +64,16 @@ const buildFallbackRevenueDays = () => {
   return days
 }
 
-const commissionRate = computed(() => Number(admin.state?.commission_rate || 0.15))
+// Estimated platform commission. There is no commission field in the API yet,
+// so this is a clearly-labelled estimate used for the chart only.
+const COMMISSION_RATE = 0.15
+const commissionPct = Math.round(COMMISSION_RATE * 100)
 const revenueDailySeries = computed(() => {
   const raw = getArr(admin.bookingGrossByDay)
   const points = raw.length ? raw : buildFallbackRevenueDays()
   return points.map((point) => {
     const earnings = Number(point.value || 0)
-    const commission = Math.round(earnings * commissionRate.value)
+    const commission = Math.round(earnings * COMMISSION_RATE)
     return {
       key: point.key,
       label: point.label,
@@ -206,6 +209,7 @@ const onReactivate = async (shop) => {
 }
 
 const openStat = (c) => c.to && router.push(c.to)
+const retryLoad = () => admin.load({ force: true }).then(triggerAnimation).catch(() => {})
 const openShops = () => router.push('/admin/shops')
 const addNewShop = () => router.push('/admin/shops?create=1')
 
@@ -311,11 +315,16 @@ watch(
       </div>
     </header>
 
+    <div v-if="admin.loadError" class="admin-state-banner" role="alert">
+      <span>{{ t('adminPanel.common.loadFailed', { error: admin.loadError }) }}</span>
+      <button type="button" class="btn btn-ghost" :disabled="admin.isLoading" @click="retryLoad">{{ t('adminPanel.common.retry') }}</button>
+    </div>
+
     <div class="stat-grid">
-      <article v-for="card in stats" :key="card.key" class="stat-card" role="button" tabindex="0" @click="openStat(card)">
+      <article v-for="card in stats" :key="card.key" class="stat-card" role="button" tabindex="0" @click="openStat(card)" @keydown.enter="openStat(card)">
         <div class="stat-top">
           <div class="stat-icon" :class="card.tint" aria-hidden="true"><i :class="card.icon"></i></div>
-          <div class="stat-trend" :class="card.trend >= 0 ? 'trend-up' : 'trend-down'">
+          <div v-if="admin.hasTrend(card.key)" class="stat-trend" :class="card.trend >= 0 ? 'trend-up' : 'trend-down'" :title="t('adminPanel.dashboard.trendHint')">
             <span>{{ card.trend >= 0 ? '+' : '' }}{{ card.trend }}%</span>
           </div>
         </div>
@@ -364,8 +373,8 @@ watch(
               </td>
               <td><span :class="statusBadgeClass(shop.status)">{{ statusLabel(shop.status) }}</span></td>
               <td class="actions">
-                <button type="button" class="icon-action" title="View" @click="openView(shop)"><i class="fa-regular fa-eye"></i></button>
-                <button type="button" class="icon-action" title="Edit" :disabled="statusUpdatingShopId === shop.id || editSaving" @click="openEdit(shop)"><i class="fa-regular fa-pen-to-square"></i></button>
+                <button type="button" class="icon-action" :title="t('view')" :aria-label="t('view')" @click="openView(shop)"><i class="fa-regular fa-eye" aria-hidden="true"></i></button>
+                <button type="button" class="icon-action" :title="t('edit')" :aria-label="t('edit')" :disabled="statusUpdatingShopId === shop.id || editSaving" @click="openEdit(shop)"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></button>
                 <button v-if="statusLabel(shop.status) === 'PENDING'" type="button" class="btn btn-soft" :disabled="statusUpdatingShopId === shop.id || editSaving" @click="onVerify(shop)">
                   {{ statusUpdatingShopId === shop.id ? 'Verifying...' : 'Verify' }}
                 </button>
@@ -375,6 +384,9 @@ watch(
                 <span v-else class="muted">—</span>
               </td>
             </tr>
+          </tbody>
+          <tbody v-else-if="admin.isLoading">
+            <tr><td colspan="6" class="admin-state-loading">{{ t('adminPanel.common.loading') }}</td></tr>
           </tbody>
           <tbody v-else>
             <tr><td colspan="6" class="table-empty">{{ $t('noBranches') }}</td></tr>
@@ -444,14 +456,15 @@ watch(
           <g v-if="revenueTooltipData" class="daily-tooltip">
             <rect :x="revenueTooltipData.x" :y="revenueTooltipData.y" :width="revenueTooltipData.width" :height="revenueTooltipData.height" rx="11" />
             <text :x="revenueTooltipData.x + 12" :y="revenueTooltipData.y + 20" class="daily-tooltip-title">{{ revenueTooltipData.row.label }}</text>
-            <text :x="revenueTooltipData.x + 12" :y="revenueTooltipData.y + 44" class="daily-tooltip-net">Net Payout : {{ money0.format(revenueTooltipData.row.net) }}</text>
-            <text :x="revenueTooltipData.x + 12" :y="revenueTooltipData.y + 67" class="daily-tooltip-commission">Platform Commission : {{ money0.format(revenueTooltipData.row.commission) }}</text>
-            <text :x="revenueTooltipData.x + 12" :y="revenueTooltipData.y + 90" class="daily-tooltip-earnings">Total Earnings : {{ money0.format(revenueTooltipData.row.earnings) }}</text>
+            <text :x="revenueTooltipData.x + 12" :y="revenueTooltipData.y + 44" class="daily-tooltip-net">{{ t('adminPanel.dashboard.netPayout') }}: {{ money0.format(revenueTooltipData.row.net) }}</text>
+            <text :x="revenueTooltipData.x + 12" :y="revenueTooltipData.y + 67" class="daily-tooltip-commission">{{ t('adminPanel.dashboard.commissionEst', { pct: commissionPct }) }}: {{ money0.format(revenueTooltipData.row.commission) }}</text>
+            <text :x="revenueTooltipData.x + 12" :y="revenueTooltipData.y + 90" class="daily-tooltip-earnings">{{ t('adminPanel.dashboard.grossRevenue') }}: {{ money0.format(revenueTooltipData.row.earnings) }}</text>
           </g>
         </svg>
-        <div class="daily-legend">                <span class="daily-legend-item"><i class="dot earnings"></i>{{ t('totalRevenue') }}</span>
-          <span class="daily-legend-item"><i class="dot commission"></i>{{ t('navFinancials') }}</span>
-          <span class="daily-legend-item"><i class="dot net"></i>{{ t('payments') }}</span>
+        <div class="daily-legend">
+          <span class="daily-legend-item"><i class="dot earnings"></i>{{ t('adminPanel.dashboard.grossRevenue') }}</span>
+          <span class="daily-legend-item"><i class="dot commission"></i>{{ t('adminPanel.dashboard.commissionEst', { pct: commissionPct }) }}</span>
+          <span class="daily-legend-item"><i class="dot net"></i>{{ t('adminPanel.dashboard.netPayout') }}</span>
         </div>
       </section>
 
@@ -477,7 +490,7 @@ watch(
       <div class="modal">
         <div class="modal-head">
           <div><div class="modal-title">{{ selectedShop?.name }}</div><div class="modal-sub">{{ $t('readOnlyView') }}</div></div>
-          <button type="button" class="icon-action" @click="closeView"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="t('adminPanel.common.close')" :aria-label="t('adminPanel.common.close')" @click="closeView"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
         <div class="modal-body">
           <div class="form-grid">
@@ -498,7 +511,7 @@ watch(
       <div class="modal">
         <div class="modal-head">
           <div><div class="modal-title">{{ $t('editShop') }}</div><div class="modal-sub">{{ $t('updateShopInformation') }}</div></div>
-          <button type="button" class="icon-action" @click="closeEdit"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="t('adminPanel.common.close')" :aria-label="t('adminPanel.common.close')" @click="closeEdit"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
         <div class="modal-body form-grid">
           <label class="field"><span class="field-label">{{ $t('shopId') }}</span><input v-model="editForm.id" readonly /></label>
@@ -551,7 +564,7 @@ watch(
 .daily-axis-label {
   font-size: 9px;
   font-weight: 600;
-  fill: #6b7f98;
+  fill: #64748b;
 }
 
 .daily-axis-label.x {
@@ -564,15 +577,15 @@ watch(
 }
 
 .daily-bar.earnings {
-  fill: #1f7bff;
+  fill: #2563eb;
 }
 
 .daily-bar.commission {
-  fill: #f97316;
+  fill: #d97706;
 }
 
 .daily-bar.net {
-  fill: #2bc96b;
+  fill: #16a34a;
 }
 
 .daily-tooltip {
@@ -594,19 +607,19 @@ watch(
 }
 
 .daily-tooltip-net {
-  fill: #22c55e;
+  fill: #16a34a;
   font-size: 9px;
   font-weight: 700;
 }
 
 .daily-tooltip-commission {
-  fill: #f97316;
+  fill: #d97706;
   font-size: 9px;
   font-weight: 700;
 }
 
 .daily-tooltip-earnings {
-  fill: #3b82f6;
+  fill: #2563eb;
   font-size: 9px;
   font-weight: 700;
 }
@@ -625,8 +638,8 @@ watch(
   gap: .3rem;
   font-size: .68rem;
   font-weight: 700;
-  color: #43607f;
-  background: #eef4ff;
+  color: #475569;
+  background: #eff6ff;
   border-radius: 999px;
   padding: .2rem .5rem;
 }
@@ -639,15 +652,15 @@ watch(
 }
 
 .daily-legend .dot.earnings {
-  background: #1f7bff;
+  background: #2563eb;
 }
 
 .daily-legend .dot.commission {
-  background: #f97316;
+  background: #d97706;
 }
 
 .daily-legend .dot.net {
-  background: #2bc96b;
+  background: #16a34a;
 }
 
 @keyframes daily-bar-grow {

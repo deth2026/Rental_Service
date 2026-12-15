@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { couponApi, shopApi } from '../../services/api.js'
+import api, { couponApi, shopApi } from '../../services/api.js'
 import { useToast } from '../../composables/useToast.js'
 import ConfirmModal from '../../components/ConfirmModal.vue'
 
@@ -85,7 +85,8 @@ const shopLabel = (shop, fallbackId) => {
 const load = async () => {
   loading.value = true
   try {
-    const { data } = await couponApi.getAll()
+    // Admin-only endpoint: every coupon across all shops.
+    const { data } = await api.get('/admin/coupons')
     const payload = data?.data?.data || data?.data || data
     items.value = asArray(payload)
   } catch (err) {
@@ -239,7 +240,7 @@ const openCreate = () => {
     valid_until: '',
     usage_limit: null,
     is_active: true,
-    shop_id: shops.value[0]?.id ? String(shops.value[0].id) : ''
+    shop_id: ''
   }
 }
 
@@ -389,9 +390,9 @@ onMounted(async () => {
 <td class="muted">{{ formatDate(c.valid_from) }} → {{ formatDate(c.valid_until) }}</td>
 <td><span :class="getBadgeClass(getStatus(c))">{{ getStatus(c) }}</span></td>
               <td class="actions">
-                <button type="button" class="icon-action" title="View" @click="openView(c)"><i class="fa-regular fa-eye"></i></button>
-                <button type="button" class="icon-action" title="Edit" @click="openEdit(c)"><i class="fa-regular fa-pen-to-square"></i></button>
-                <button type="button" class="icon-action" title="Delete" @click="requestDelete(c)"><i class="fa-regular fa-trash-can"></i></button>
+                <button type="button" class="icon-action" :title="$t('view')" :aria-label="$t('view')" @click="openView(c)"><i class="fa-regular fa-eye" aria-hidden="true"></i></button>
+                <button type="button" class="icon-action" :title="$t('edit')" :aria-label="$t('edit')" @click="openEdit(c)"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></button>
+                <button type="button" class="icon-action" :title="$t('delete')" :aria-label="$t('delete')" @click="requestDelete(c)"><i class="fa-regular fa-trash-can" aria-hidden="true"></i></button>
               </td>
             </tr>
           </tbody>
@@ -403,9 +404,9 @@ onMounted(async () => {
           SHOWING {{ (page - 1) * perPage + 1 }} TO {{ Math.min(page * perPage, filtered.length) }} OF {{ filtered.length }} COUPONS
         </div>
         <div class="pager">
-          <button type="button" class="pager-btn" :disabled="page === 1" @click="page -= 1">‹</button>
-          <button type="button" class="pager-btn is-active">{{ page }}</button>
-          <button type="button" class="pager-btn" :disabled="page === totalPages" @click="page += 1">›</button>
+          <button type="button" class="pager-btn" :disabled="page === 1" :aria-label="$t('adminPanel.common.prevPage')" @click="page -= 1">‹</button>
+          <button type="button" class="pager-btn is-active" aria-current="page">{{ page }}</button>
+          <button type="button" class="pager-btn" :disabled="page === totalPages" :aria-label="$t('adminPanel.common.nextPage')" @click="page += 1">›</button>
         </div>
       </div>
     </section>
@@ -417,7 +418,7 @@ onMounted(async () => {
             <div class="modal-title">{{ showEdit ? 'Edit Coupon' : 'Create Coupon' }}</div>
             <div class="modal-sub">{{ $t('assignTheCouponToAShopAndControlItsValidity') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeModals"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeModals"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
 
         <div class="modal-body form-grid">
@@ -470,7 +471,7 @@ onMounted(async () => {
 
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost" @click="closeModals">{{ $t('cancel') }}</button>
-          <button type="button" class="btn btn-primary" :disabled="isSubmitting" @click="showEdit ? submitEdit : submitCreate">
+          <button type="button" class="btn btn-primary" :disabled="isSubmitting" @click="showEdit ? submitEdit() : submitCreate()">
             {{ showEdit ? 'Update' : 'Create' }}
           </button>
         </div>
@@ -484,7 +485,7 @@ onMounted(async () => {
             <div class="modal-title">{{ $t('couponDetails') }}</div>
             <div class="modal-sub">{{ shopLabel(selectedCoupon.shop, selectedCoupon.shop_id) }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeModals"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeModals"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
         <div class="modal-body coupon-details-grid">
           <div class="detail-card">
@@ -560,7 +561,7 @@ onMounted(async () => {
 .detail-card {
   padding: 12px 14px;
   border-radius: 12px;
-  background: #f9fafb;
+  background: #f8fafc;
   border: 1px solid var(--mp-border);
 }
 

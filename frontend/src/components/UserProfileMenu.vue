@@ -2,6 +2,7 @@
 import { API_ORIGIN } from '@/services/apiBase'
 import { computed, ref, onMounted, onBeforeUnmount, useAttrs } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { userService } from '@/services/database.js'
 
 const props = defineProps({
@@ -18,6 +19,7 @@ const props = defineProps({
 const emit = defineEmits(['settings', 'logout'])
 const attrs = useAttrs()
 const router = useRouter()
+const { t } = useI18n()
 const profileMenuRef = ref(null)
 const isProfileMenuOpen = ref(false)
 const avatarLoadFailed = ref(false)
@@ -33,12 +35,10 @@ const currentUser = computed(() => currentUserState.value)
 const userDisplayName = computed(() => currentUser.value?.name ?? '')
 const userEmail = computed(() => currentUser.value?.email || '')
 const userRoleLabel = computed(() => {
-  const roleValue = currentUser.value?.role || 'customer'
-  return String(roleValue)
-    .split(/[_\s]+/)
-    .filter(Boolean)
-    .map((word) => `${word.charAt(0).toUpperCase()}${word.slice(1).toLowerCase()}`)
-    .join(' ')
+  const roleValue = String(currentUser.value?.role || 'customer')
+  if (roleValue === 'shop_owner') return t('shopOwner')
+  if (roleValue === 'admin') return t('admin')
+  return t('customer')
 })
 
 const normalizeAvatarUrl = (url) => {
@@ -131,13 +131,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="profile-menu-wrapper" ref="profileMenuRef">
-    <button class="btn-reset profile-trigger" type="button" @click.stop="toggleProfileMenu">
+    <button class="btn-reset profile-trigger" type="button" :aria-label="$t('accountMenu')" :aria-expanded="isProfileMenuOpen" @click.stop="toggleProfileMenu">
       <span class="avatar-circle">
         <img v-if="userAvatarUrl" :src="userAvatarUrl" alt="Profile photo" class="avatar-image" @error="onAvatarError" />
         <span v-else>{{ userInitials }}</span>
       </span>
       <span class="profile-trigger-name">{{ userDisplayName }}</span>
-      <i class="fa-solid" :class="isProfileMenuOpen ? 'fa-chevron-up' : 'fa-chevron-down'"></i>
+      <i class="fa-solid" :class="isProfileMenuOpen ? 'fa-chevron-up' : 'fa-chevron-down'" aria-hidden="true"></i>
     </button>
     <div v-if="isProfileMenuOpen" class="profile-dropdown">
       <div class="profile-badge">
@@ -153,8 +153,8 @@ onBeforeUnmount(() => {
       </div>
       <div class="profile-actions">
         <button class="btn-reset profile-action" type="button" @click="handleSettingsClick">
-          <i class="fa-solid fa-gear" aria-hidden="true"></i>
-          <span>{{ $t('shopSettings') }}</span>
+          <i class="fa-solid fa-user" aria-hidden="true"></i>
+          <span>{{ $t('navProfile') }}</span>
         </button>
         <button class="btn-reset profile-action" type="button" @click="requestLogoutConfirmation">
           <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
@@ -198,7 +198,7 @@ onBeforeUnmount(() => {
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: #2563eb;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -237,7 +237,7 @@ onBeforeUnmount(() => {
 
 .profile-trigger i {
   font-size: 0.75rem;
-  color: #1f2937;
+  color: #1e293b;
 }
 
 .profile-dropdown {
@@ -280,7 +280,7 @@ onBeforeUnmount(() => {
   width: 52px;
   height: 52px;
   border-radius: 50%;
-  border: 2px solid #e0e7ff;
+  border: 2px solid #dbeafe;
   background: #f8fafc;
   display: flex;
   align-items: center;
@@ -291,7 +291,7 @@ onBeforeUnmount(() => {
 .profile-texts strong {
   display: block;
   font-size: 1rem;
-  color: #111827;
+  color: #0f172a;
   margin-bottom: 0.15rem;
 }
 
@@ -305,7 +305,7 @@ onBeforeUnmount(() => {
 .profile-role {
   display: block;
   font-size: 0.85rem;
-  color: #6b7280;
+  color: #64748b;
 }
 
 .profile-email {
@@ -328,7 +328,7 @@ onBeforeUnmount(() => {
   border-radius: 12px;
   padding: 0.65rem 0.35rem;
   font-weight: 600;
-  color: #1f2937;
+  color: #1e293b;
   background: transparent;
   border: none;
   text-align: left;
@@ -361,17 +361,17 @@ onBeforeUnmount(() => {
   margin: 0 auto 1.1rem;
   display: grid;
   place-items: center;
-  background: #ffece5;
-  color: #f97316;
+  background: #fef2f2;
+  color: #dc2626;
   font-size: 1.6rem;
-  box-shadow: inset 0 0 0 2px rgba(249, 115, 22, 0.2);
+  box-shadow: inset 0 0 0 2px rgba(220, 38, 38, 0.2);
 }
 
 .logout-title {
   margin: 0;
   font-size: 1.65rem;
   font-weight: 700;
-  color: #111827;
+  color: #0f172a;
 }
 
 .logout-message {
@@ -397,14 +397,14 @@ onBeforeUnmount(() => {
 }
 
 .logout-action.cancel {
-  border: 1px solid #d1d5db;
+  border: 1px solid #cbd5e1;
   background: #fff;
-  color: #374151;
+  color: #334155;
 }
 
 .logout-action.confirm {
-  border: 1px solid #2563eb;
-  background: #2563eb;
+  border: 1px solid #dc2626;
+  background: #dc2626;
   color: #fff;
 }
 

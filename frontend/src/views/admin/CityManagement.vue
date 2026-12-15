@@ -1,12 +1,22 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { cityApi, shopApi } from '../../services/api.js'
+import { useI18n } from 'vue-i18n'
+import api, { cityApi } from '../../services/api.js'
 import { useToast } from '../../composables/useToast.js'
 import ConfirmModal from '../../components/ConfirmModal.vue'
 
 const toast = useToast()
 const route = useRoute()
+const { t } = useI18n()
+const loadError = ref('')
+
+// cityApi only exposes getAll, so write operations go through the shared api instance.
+const cityWrite = {
+  create: (data) => api.post('/cities', data),
+  update: (id, data) => api.put(`/cities/${id}`, data),
+  delete: (id) => api.delete(`/cities/${id}`),
+}
 
 const loading = ref(false)
 const items = ref([])
@@ -28,8 +38,17 @@ const query = computed(() => String(route.query.q || '').trim().toLowerCase())
 
 const load = async () => {
   loading.value = true
+  loadError.value = ''
   try {
-    const [citiesRes, shopsRes] = await Promise.allSettled([cityApi.getAll(), shopApi.getAll()])
+    // Shop counts need every shop, not just the first page.
+    const [citiesRes, shopsRes] = await Promise.allSettled([
+      cityApi.getAll(),
+      api.get('/shops', { params: { per_page: 500 } }),
+    ])
+    const failed = [citiesRes, shopsRes].find((r) => r.status === 'rejected')
+    if (failed) {
+      loadError.value = failed.reason?.response?.data?.message || failed.reason?.message || t('adminPanel.cities.loadFailed')
+    }
     const cityPayload = citiesRes.status === 'fulfilled' ? citiesRes.value.data : null
     const shopPayload = shopsRes.status === 'fulfilled' ? shopsRes.value.data : null
     const cityList = Array.isArray(cityPayload)
@@ -79,7 +98,7 @@ const load = async () => {
 
     items.value = merged
   } catch (err) {
-    toast.error(err?.response?.data?.message || err?.message || 'Failed to load cities.')
+    loadError.value = err?.response?.data?.message || err?.message || t('adminPanel.cities.loadFailed')
     items.value = []
   } finally {
     loading.value = false
@@ -133,7 +152,7 @@ const submitCreate = async () => {
   const name = String(form.value.name || '').trim()
   if (!name) { toast.error('City name is required.'); return }
   try {
-    await cityApi.create({ name })
+    await cityWrite.create({ name })
     toast.success('City created successfully.')
     closeModals()
     await load()
@@ -148,7 +167,7 @@ const submitEdit = async () => {
   const name = String(form.value.name || '').trim()
   if (!name) { toast.error('City name is required.'); return }
   try {
-    await cityApi.update(id, { name })
+    await cityWrite.update(id, { name })
     toast.success('City updated successfully.')
     closeModals()
     await load()
@@ -166,9 +185,13 @@ const deleteMessage = computed(() => {
 
 const confirmDelete = async () => {
   const c = deleteTarget.value
-  if (!c?.id) return
+  if (!c?.id) {
+    showDeleteConfirm.value = false
+    deleteTarget.value = null
+    return
+  }
   try {
-    await cityApi.delete(c.id)
+    await cityWrite.delete(c.id)
     toast.success('City deleted.')
     await load()
   } catch (err) {
@@ -204,7 +227,12 @@ onMounted(load)
         </div>
       </div>
 
-      <div v-if="loading" class="muted">{{ $t('loading') }}</div>
+      <div v-if="loadError" class="admin-state-banner" role="alert">
+        <span>{{ $t('adminPanel.common.loadFailed', { error: loadError }) }}</span>
+        <button type="button" class="btn btn-ghost" :disabled="loading" @click="load">{{ $t('adminPanel.common.retry') }}</button>
+      </div>
+
+      <div v-if="loading" class="admin-state-loading">{{ $t('adminPanel.common.loading') }}</div>
       <div v-else class="table-wrap">
         <table class="data-table">
           <thead>
@@ -216,13 +244,13 @@ onMounted(load)
           </tr>
           </thead>
           <tbody>
-            <tr v-for="c in paged" :key="c.id">
+            <tr v-for="c in paged" :key="c.id ?? 'd-' + c.name">
               <td class="shop-cell">
                 <span class="shop-icon square" aria-hidden="true"><i class="fa-solid fa-location-dot"></i></span>
                 <div class="shop-meta">
                   <div class="shop-name">
                     {{ c.name }}
-                    <span v-if="c.derived" class="badges">{{ $t('auto') }}</span>
+                    <span v-if="c.derived" class="badge badge-gray" :title="$t('adminPanel.cities.derivedHint')">{{ $t('auto') }}</span>
                   </div>
                   <div class="shop-id">ID: {{ c.id ?? '—' }}</div>
                 </div>
@@ -234,10 +262,15 @@ onMounted(load)
               </td>
               <td class="muted">{{ String(c.created_at || '').slice(0, 10) || '—' }}</td>
               <td class="actions">
-                <button type="button" class="icon-action" title="View" @click="openView(c)"><i class="fa-regular fa-eye"></i></button>
-                <button type="button" class="icon-action" title="Edit" @click="openEdit(c)"><i class="fa-regular fa-pen-to-square"></i></button>
-                <button type="button" class="icon-action" title="Delete" @click="requestDelete(c)"><i class="fa-regular fa-trash-can"></i></button>
+                <button type="button" class="icon-action" :title="$t('view')" :aria-label="$t('view')" @click="openView(c)"><i class="fa-regular fa-eye" aria-hidden="true"></i></button>
+                <template v-if="c.id != null && !c.derived">
+                  <button type="button" class="icon-action" :title="$t('edit')" :aria-label="$t('edit')" @click="openEdit(c)"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></button>
+                  <button type="button" class="icon-action" :title="$t('delete')" :aria-label="$t('delete')" @click="requestDelete(c)"><i class="fa-regular fa-trash-can" aria-hidden="true"></i></button>
+                </template>
               </td>
+            </tr>
+            <tr v-if="!paged.length">
+              <td colspan="4" class="table-empty">{{ $t('adminPanel.cities.empty') }}</td>
             </tr>
           </tbody>
         </table>
@@ -245,12 +278,12 @@ onMounted(load)
 
       <div class="table-footer">
         <div class="muted">
-          SHOWING {{ (page - 1) * perPage + 1 }} TO {{ Math.min(page * perPage, filtered.length) }} OF {{ filtered.length }} CITIES
+          SHOWING {{ filtered.length ? (page - 1) * perPage + 1 : 0 }} TO {{ Math.min(page * perPage, filtered.length) }} OF {{ filtered.length }} CITIES
         </div>
         <div class="pager">
-          <button type="button" class="pager-btn" :disabled="page === 1" @click="page -= 1">‹</button>
-          <button type="button" class="pager-btn is-active">{{ page }}</button>
-          <button type="button" class="pager-btn" :disabled="page === totalPages" @click="page += 1">›</button>
+          <button type="button" class="pager-btn" :disabled="page === 1" :aria-label="$t('adminPanel.common.prevPage')" @click="page -= 1">‹</button>
+          <button type="button" class="pager-btn is-active" aria-current="page">{{ page }}</button>
+          <button type="button" class="pager-btn" :disabled="page === totalPages" :aria-label="$t('adminPanel.common.nextPage')" @click="page += 1">›</button>
         </div>
       </div>
     </section>
@@ -262,7 +295,7 @@ onMounted(load)
             <div class="modal-title">{{ showEdit ? 'Edit City' : 'Create City' }}</div>
             <div class="modal-sub">{{ $t('cityNameMustBeUnique') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeModals"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeModals"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
 
         <div class="modal-body form-grid">
@@ -287,7 +320,7 @@ onMounted(load)
             <div class="modal-title">{{ $t('cityDetails') }}</div>
             <div class="modal-sub">{{ $t('readOnlyView') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="showView = false"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="showView = false"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
         <div class="modal-body city-details-grid">
           <div class="detail-card">
@@ -323,7 +356,7 @@ onMounted(load)
 }
 
 .detail-card {
-  background: #f9fafb;
+  background: #f8fafc;
   border: 1px solid var(--mp-border);
   border-radius: 12px;
   padding: 14px;

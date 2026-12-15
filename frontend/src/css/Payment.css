@@ -8,8 +8,8 @@
   --payments-blue-soft: #dbeafe;
   --payments-green: #15803d;
   --payments-green-soft: #dcfce7;
-  --payments-amber: #c2410c;
-  --payments-amber-soft: #ffedd5;
+  --payments-amber: #b45309;
+  --payments-amber-soft: #fffbeb;
   --payments-red: #b91c1c;
   --payments-red-soft: #fee2e2;
   max-width: 1320px;
@@ -79,7 +79,7 @@
 }
 
 .payments-shell .hero-chip--accent {
-  background: linear-gradient(135deg, #1d4ed8, #3b82f6);
+  background: linear-gradient(135deg, #1d4ed8, #2563eb);
   color: #ffffff;
 }
 
@@ -457,6 +457,23 @@
   justify-content: flex-end;
 }
 
+.payments-shell .payments-status-filter {
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #0f172a;
+  padding: 7px 14px;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.payments-shell .payments-status-filter:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
 .payments-shell .bulk-delete-btn {
   border: 1px solid rgba(220, 38, 38, 0.16);
   border-radius: 999px;
@@ -622,7 +639,7 @@
 }
 
 .payments-shell .payments-status-badge.pending {
-  background: #fef3c7;
+  background: #fffbeb;
   color: #b45309;
 }
 
@@ -633,7 +650,7 @@
 }
 
 .payments-shell .delete-payment-btn {
-  border: 1px solid rgba(239, 68, 68, 0.18);
+  border: 1px solid rgba(220, 38, 38, 0.18);
   border-radius: 10px;
   background: #fff1f2;
   color: #dc2626;

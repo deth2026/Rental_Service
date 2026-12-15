@@ -58,19 +58,15 @@
 
         <div class="hero-stats">
           <div class="hero-stat">
-            <div class="hero-stat-value">{{ totalVehicles > 0 ? totalVehicles + '+' : '0' }}</div>
+            <div class="hero-stat-value">{{ totalVehicles }}</div>
             <div class="hero-stat-label">{{ $t('vehicles') }}</div>
           </div>
           <div class="hero-stat">
-            <div class="hero-stat-value">{{ totalShops > 0 ? totalShops + '+' : '0' }}</div>
+            <div class="hero-stat-value">{{ totalShops }}</div>
             <div class="hero-stat-label">{{ $t('totalShops') }}</div>
           </div>
           <div class="hero-stat">
-            <div class="hero-stat-value">{{ $t('users') }}+</div>
-            <div class="hero-stat-label">{{ $t('rating') }}</div>
-          </div>
-          <div class="hero-stat">
-            <div class="hero-stat-value">{{ totalCities > 0 ? totalCities : '0' }}</div>
+            <div class="hero-stat-value">{{ totalCities }}</div>
             <div class="hero-stat-label">{{ $t('cities') }}</div>
           </div>
         </div>
@@ -85,15 +81,20 @@
       </div>
 
       <div class="category-grid">
-        <article v-for="(item, idx) in categories" :key="item.title" class="category-card" :style="{ animationDelay: `${idx * 0.1}s` }">
-          <img :src="item.image" :alt="item.title" />
-          <div class="card-overlay"></div>
+        <RouterLink
+          v-for="(item, idx) in categories"
+          :key="item.key"
+          to="/view_shop"
+          class="category-card category-card--tile"
+          :style="{ animationDelay: `${idx * 0.1}s` }"
+        >
+          <span class="category-tile-icon" aria-hidden="true"><i :class="item.icon"></i></span>
           <div class="card-text">
             <span class="card-tag">{{ item.tag }}</span>
             <h3>{{ item.title }}</h3>
             <p>{{ item.availability }}</p>
           </div>
-        </article>
+        </RouterLink>
       </div>
     </section>
 
@@ -105,16 +106,19 @@
       </div>
 
       <div v-if="isLoading" class="shops-loading">{{ $t('findingBranches') }}</div>
-      <div v-else-if="error" class="shops-loading">{{ error }}</div>
+      <div v-else-if="error" class="shops-loading">
+        {{ error }}
+        <button type="button" class="link-retry" @click="fetchData">{{ $t('retry') }}</button>
+      </div>
       <div v-else-if="featuredShops.length === 0" class="shops-loading">{{ $t('noBranches') }}</div>
 
       <div v-else class="shops-grid">
-        <article
+        <RouterLink
           v-for="(shop, idx) in featuredShops"
           :key="shop.id"
+          :to="`/shop/${shop.id}/vehicles`"
           class="shop-card animate-fade-in-up"
           :class="`stagger-${idx + 1}`"
-          @click="visitShop(shop.id)"
         >
           <div class="shop-card-image">
             <img
@@ -124,7 +128,7 @@
               @error="$event.target.style.display='none'"
             />
             <div v-else class="shop-card-placeholder">
-              <i class="fa-solid fa-store"></i>
+              <i class="fa-solid fa-store" aria-hidden="true"></i>
             </div>
           </div>
           <div class="shop-card-body">
@@ -137,8 +141,8 @@
               {{ shop.address || shop.city?.name || '' }}
             </p>
             <div class="shop-meta">
-              <span v-if="shop.rating" class="shop-rating">
-                <i class="fa-solid fa-star"></i> {{ shop.rating }}
+              <span v-if="shopRating(shop)" class="shop-rating">
+                <i class="fa-solid fa-star" aria-hidden="true"></i> {{ shopRating(shop) }}
                 <small v-if="shop.total_reviews">({{ shop.total_reviews }})</small>
               </span>
               <span v-if="shop.city?.name" class="shop-city">
@@ -146,7 +150,7 @@
               </span>
             </div>
           </div>
-        </article>
+        </RouterLink>
       </div>
     </section>
 
@@ -175,30 +179,30 @@
         <p>{{ $t('findRightRide') }}</p>
       </div>
 
-      <div v-if="isLoading" class="shops-loading">{{ $t('loadingBookings') }}</div>
+      <div v-if="isLoading" class="shops-loading">{{ $t('loadingVehicles') }}</div>
       <div v-else-if="error" class="shops-loading">{{ error }}</div>
       <div v-else-if="trendingRides.length === 0" class="shops-loading">{{ $t('noVehiclesYet') }}</div>
 
       <div v-else class="ride-grid">
-        <article
+        <RouterLink
           v-for="(vehicle, idx) in trendingRides"
           :key="vehicle.id"
+          :to="`/vehicles/${vehicle.id}`"
           class="ride-card animate-fade-in-up"
           :class="`stagger-${idx + 1}`"
-          @click="router.push('/vehicles/' + vehicle.id)"
         >
-          <img :src="getVehicleImage(vehicle) || 'https://images.unsplash.com/photo-1549924231-f129b911e442?auto=format&fit=crop&w=600&q=80'" :alt="vehicle.name" />
+          <img :src="getVehicleImage(vehicle) || PLACEHOLDER_IMAGE" :alt="vehicleName(vehicle)" @error="onImageError" />
           <div class="ride-body">
-            <h4>{{ vehicle.name }}</h4>
-            <p>{{ vehicle.shop?.name || vehicle.type || '' }} {{ vehicle.brand ? '- ' + vehicle.brand : '' }}</p>
+            <h4>{{ vehicleName(vehicle) }}</h4>
+            <p>{{ [vehicle.shop?.name || vehicle.type, vehicle.brand].filter(Boolean).join(' · ') }}</p>
             <div class="ride-bottom">
-              <span class="rating" v-if="vehicle.rating">
-                <i class="fa-solid fa-star"></i> {{ Number(vehicle.rating).toFixed(1) }}
+              <span class="rating" v-if="Number(vehicle.rating) > 0">
+                <i class="fa-solid fa-star" aria-hidden="true"></i> {{ Number(vehicle.rating).toFixed(1) }}
               </span>
-              <span class="price">${{ vehicle.price_per_day }} <small>/day</small></span>
+              <span class="price">${{ vehicle.price_per_day }} <small>{{ $t('perDayShort') }}</small></span>
             </div>
           </div>
-        </article>
+        </RouterLink>
       </div>
     </section>
 
@@ -227,17 +231,6 @@
           <img src="/Images/logo-removebg.png" alt="Chong Choul" class="footer-logo" />
           <h4>Chong <span>Choul</span></h4>
           <p class="footer-desc">{{ $t('appDescription') }}</p>
-          <div class="footer-social">
-            <a class="footer-social-link" href="#" @click.prevent aria-label="Facebook">
-              <i class="fa-brands fa-facebook-f"></i>
-            </a>
-            <a class="footer-social-link" href="#" @click.prevent aria-label="Instagram">
-              <i class="fa-brands fa-instagram"></i>
-            </a>
-            <a class="footer-social-link" href="#" @click.prevent aria-label="TikTok">
-              <i class="fa-brands fa-tiktok"></i>
-            </a>
-          </div>
         </div>
 
         <div class="footer-col">
@@ -269,10 +262,6 @@
 
       <div class="footer-divider">
         <span>{{ $t('footerCopyright') }}</span>
-        <div class="footer-legal">
-          <a href="#">{{ $t('privacyPolicy') }}</a>
-          <a href="#">{{ $t('termsOfService') }}</a>
-        </div>
       </div>
     </footer>
   </main>
@@ -281,14 +270,32 @@
 <script setup>
 import { API_ORIGIN } from '@/services/apiBase'
 import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import api, { shopApi, vehicleApi, cityApi } from '@/services/api'
+import api, { vehicleApi, cityApi } from '@/services/api'
 import '@/css/HomeView.css'
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue'
 
-const router = useRouter()
 const { t } = useI18n()
+
+const PLACEHOLDER_IMAGE =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="#f1f5f9"/><g fill="none" stroke="#94a3b8" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"><circle cx="130" cy="190" r="38"/><circle cx="270" cy="190" r="38"/><path d="M130 190l45-70h50l45 70M175 120h-25M225 120l20-25h25"/></g></svg>'
+  )
+const onImageError = (event) => {
+  if (event?.target && event.target.src !== PLACEHOLDER_IMAGE) event.target.src = PLACEHOLDER_IMAGE
+}
+const vehicleName = (v) => v?.name || [v?.brand, v?.model].filter(Boolean).join(' ') || t('vehicle2')
+const shopRating = (shop) => {
+  const r = Number(shop?.average_rating ?? shop?.rating ?? 0)
+  return r > 0 ? r.toFixed(1) : ''
+}
+const totalFromResponse = (res, list) => {
+  const total = Number(res?.data?.meta?.total ?? res?.data?.total)
+  return Number.isFinite(total) && total > 0 ? total : list.length
+}
+const shopTotal = ref(0)
+const vehicleTotal = ref(0)
 
 const shops = ref([])
 const vehicles = ref([])
@@ -342,25 +349,26 @@ const fetchData = async () => {
   error.value = ''
   try {
     const [shopsRes, vehiclesRes, citiesRes] = await Promise.all([
-      shopApi.getAll(),
-      vehicleApi.getAll(),
+      api.get('/shops', { params: { per_page: 500 } }),
+      vehicleApi.getAll({ per_page: 500 }),
       cityApi.getAll()
     ])
 
     // Shops
     const shopsData = shopsRes.data?.data || shopsRes.data || []
     shops.value = Array.isArray(shopsData) ? shopsData.filter(s => s.status === 'active' || !s.status) : []
+    shopTotal.value = shops.value.length
 
     // Vehicles
     const vehiclesData = vehiclesRes.data?.data || vehiclesRes.data || []
     vehicles.value = Array.isArray(vehiclesData) ? vehiclesData : []
+    vehicleTotal.value = totalFromResponse(vehiclesRes, vehicles.value)
 
     // Cities
     const citiesData = citiesRes.data?.data || citiesRes.data || []
     cities.value = Array.isArray(citiesData) ? citiesData : []
   } catch (err) {
-    console.error('Error fetching home data:', err)
-    error.value = 'Could not load data. Please refresh.'
+    error.value = err?.response ? t('homeLoadFailed') : t('errorNetwork')
   } finally {
     isLoading.value = false
   }
@@ -371,8 +379,8 @@ onMounted(() => {
 })
 
 // Hero stats
-const totalVehicles = computed(() => vehicles.value.length)
-const totalShops = computed(() => shops.value.length)
+const totalVehicles = computed(() => vehicleTotal.value)
+const totalShops = computed(() => shopTotal.value)
 const totalCities = computed(() => cities.value.length)
 
 // Vehicle counts by type for category cards
@@ -396,9 +404,9 @@ const bicycleCount = computed(() =>
 )
 
 const categories = computed(() => [
-  { tag: 'CITY', title: t('cars'), availability: `${carCount.value || 0}+ ${t('vehicles')}`, image: 'https://i.pinimg.com/1200x/76/4d/1e/764d1e19a2fb69a9046e53ceb4381391.jpg' },
-  { tag: 'POPULAR', title: t('motorbikes'), availability: `${motorbikeCount.value || 0}+ ${t('vehicles')}`, image: 'https://i.pinimg.com/1200x/b3/a3/84/b3a384d5a8624aba2943bf7d41edd5e2.jpg' },
-  { tag: 'ECO', title: t('bicycles'), availability: `${bicycleCount.value || 0}+ ${t('vehicles')}`, image: 'https://i.pinimg.com/1200x/9d/a8/87/9da8873b9c5bfdc2ac0dd4915e594d02.jpg' }
+  { key: 'car', tag: t('tagCity'), title: t('cars'), availability: t('vehicleCount', carCount.value), icon: 'fa-solid fa-car-side' },
+  { key: 'motorbike', tag: t('tagPopular'), title: t('motorbikes'), availability: t('vehicleCount', motorbikeCount.value), icon: 'fa-solid fa-motorcycle' },
+  { key: 'bicycle', tag: t('tagEco'), title: t('bicycles'), availability: t('vehicleCount', bicycleCount.value), icon: 'fa-solid fa-bicycle' }
 ])
 
 const features = computed(() => [
@@ -412,14 +420,10 @@ const featuredShops = computed(() =>
   shops.value.slice(0, 6)
 )
 
-const visitShop = (shopId) => {
-  router.push(`/shop/${shopId}/vehicles`)
-}
-
 // Trending rides (limit to 8, available vehicles with images)
 const trendingRides = computed(() =>
   vehicles.value
-    .filter(v => v.status === 'Available' && (v.image_url_full || v.image_url))
+    .filter(v => String(v.status || '').toLowerCase() === 'available' && (v.image_url_full || v.image_url))
     .slice(0, 8)
 )
 </script>

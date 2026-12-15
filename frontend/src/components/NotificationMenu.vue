@@ -206,13 +206,13 @@ const formatNotificationTitle = (item) => {
 .notification-panel__header h3 {
   margin: 0;
   font-size: 1.35rem;
-  color: #111827;
+  color: #0f172a;
 }
 
 .notification-panel__subtitle {
   margin: 4px 0 0;
   font-size: 0.85rem;
-  color: #6b7280;
+  color: #64748b;
 }
 
 .header-menu {
@@ -228,7 +228,7 @@ const formatNotificationTitle = (item) => {
 .header-menu .dot {
   width: 4px;
   height: 4px;
-  background: #6b7280;
+  background: #64748b;
   border-radius: 50%;
 }
 
@@ -244,14 +244,14 @@ const formatNotificationTitle = (item) => {
   border: none;
   font-weight: 600;
   background: #f3f4ff;
-  color: #6b7280;
+  color: #64748b;
   cursor: pointer;
   transition: all 0.2s ease;
 }
 
 .notification-tab.active {
-  background: #eef2ff;
-  color: #4338ca;
+  background: #eff6ff;
+  color: #1d4ed8;
 }
 
 .notification-panel__list {
@@ -283,7 +283,7 @@ const formatNotificationTitle = (item) => {
   gap: 16px;
   padding: 12px;
   border-radius: 18px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   background: #ffffff;
   box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
   min-width: 0;
@@ -297,7 +297,7 @@ const formatNotificationTitle = (item) => {
   min-height: 40px;
   flex: 0 0 40px;
   border-radius: 50%;
-  background: #eef2ff;
+  background: #eff6ff;
   display: grid;
   place-items: center;
   font-weight: 700;
@@ -325,7 +325,7 @@ const formatNotificationTitle = (item) => {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #ef4444;
+  background: #dc2626;
   border: 2px solid #ffffff;
 }
 
@@ -340,7 +340,7 @@ const formatNotificationTitle = (item) => {
 .notification-item__title {
   margin: 0;
   font-weight: 700;
-  color: #111827;
+  color: #0f172a;
   line-height: 1.35;
   word-break: break-word;
   overflow-wrap: anywhere;
@@ -366,7 +366,7 @@ const formatNotificationTitle = (item) => {
 
 .notification-panel__empty {
   font-size: 0.9rem;
-  color: #6b7280;
+  color: #64748b;
   text-align: center;
   padding: 20px;
 }
@@ -380,11 +380,11 @@ const formatNotificationTitle = (item) => {
 
 .mark-read {
   border-radius: 999px;
-  border: 1px solid #e0e7ff;
+  border: 1px solid #dbeafe;
   background: #fff;
   padding: 10px 18px;
   font-weight: 600;
-  color: #4338ca;
+  color: #1d4ed8;
   cursor: pointer;
   transition: border-color 0.2s ease;
 }
@@ -396,7 +396,7 @@ const formatNotificationTitle = (item) => {
 
 .view-all {
   font-weight: 600;
-  color: #4338ca;
+  color: #1d4ed8;
 }
 
 @media (max-width: 640px) {

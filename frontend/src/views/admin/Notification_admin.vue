@@ -10,6 +10,10 @@
         <div class="unread-pill" aria-live="polite">
           <span class="unread-pill__count">{{ unreadCountLabel }}</span>
         </div>
+        <button type="button" class="primary-pill" @click="openPlatformPopup">
+          <i class="fa-solid fa-paper-plane" aria-hidden="true"></i>
+          {{ $t('adminPanel.notifications.sendNotification') }}
+        </button>
       </div>
     </header>
 
@@ -28,9 +32,10 @@
         type="button"
         class="ghost-pill ghost-pill--mini"
         :class="{ active: showRecentOnly }"
+        :aria-pressed="showRecentOnly"
         @click="toggleRecentView"
       >
-        {{ showRecentOnly ? 'Showing last 24h' : 'Showing full history' }}
+        {{ showRecentOnly ? $t('adminPanel.notifications.showingLast24h') : $t('adminPanel.notifications.showingFullHistory') }}
       </button>
     </div>
 
@@ -58,7 +63,11 @@
         <div class="empty-state error">{{ error }}</div>
       </template>
       <template v-else-if="!filteredNotifications.length">
-        <div class="empty-state">{{ $t('noNotificationsYetOnceThePlatformRegistersAUserCreatesAShopOrReceivesAReportTheActivityAppearsHere') }}</div>
+        <div v-if="hasActiveFilters" class="empty-state">
+          <p>{{ $t('adminPanel.notifications.noMatches') }}</p>
+          <button type="button" class="ghost-pill ghost-pill--mini" @click="resetFilters">{{ $t('adminPanel.notifications.clearFilters') }}</button>
+        </div>
+        <div v-else class="empty-state">{{ $t('noNotificationsYetOnceThePlatformRegistersAUserCreatesAShopOrReceivesAReportTheActivityAppearsHere') }}</div>
       </template>
       <template v-else>
         <article
@@ -66,8 +75,10 @@
           :key="item.id"
           class="notification-card"
           :class="[{ unread: item.status === 'unread' }, 'notification-card--clickable']"
-          @click="handleNotificationClick(item)"
-          @dblclick.prevent="openNotificationDetail(item)"
+          role="button"
+          tabindex="0"
+          @click="openNotificationDetail(item)"
+          @keydown.enter.prevent="openNotificationDetail(item)"
         >
           <div class="notification-card__avatar">
             <img v-if="item.user?.avatar" :src="item.user.avatar" :alt="`${senderName(item)} avatar`" />
@@ -199,18 +210,18 @@
       <div class="notification-detail-modal__extras">
         <div class="detail-extra-card">
           <span class="detail-extra-label">{{ $t('type') }}</span>
-          <strong>{{ notificationContextInfo(detailNotification.value).badge }}</strong>
+          <strong>{{ notificationContextInfo(detailNotification).badge }}</strong>
         </div>
         <div class="detail-extra-card">
           <span class="detail-extra-label">{{ $t('context') }}</span>
-          <p>{{ notificationContextInfo(detailNotification.value).body }}</p>
+          <p>{{ notificationContextInfo(detailNotification).body }}</p>
         </div>
       </div>
-      <div class="notification-detail-modal__actions">
+      <div v-if="detailRoute" class="notification-detail-modal__actions">
         <button
           class="primary-pill notification-detail-modal__goto"
           type="button"
-          @click="handleNotificationClick(detailNotification.value)"
+          @click="goToRelated(detailNotification)"
         >{{ $t('viewRelatedData') }}</button>
       </div>
     </div>
@@ -255,7 +266,7 @@ const categoryFilters = [
 
 const activeCategory = ref('all')
 const searchText = ref('')
-const showRecentOnly = ref(true)
+const showRecentOnly = ref(false)
 const platformTargetType = ref('user')
 const platformSelectedKey = ref('')
 const platformTitle = ref('')
@@ -342,6 +353,8 @@ const getInitials = (value) => {
 const openNotificationDetail = (item) => {
   detailNotification.value = item
   detailModalVisible.value = true
+  // Opening an unread notification marks it as read.
+  if (item?.status === 'unread') handleToggleRead(item)
 }
 
 const normalizeTypeKey = (item) => {
@@ -353,34 +366,34 @@ const normalizeTypeKey = (item) => {
 
 const resolveAdminNotificationRoute = (item) => {
   const typeKey = normalizeTypeKey(item)
-  const targetId = item.related?.id || item.relatedModel?.id || item.related?.shop_id || ''
+  const targetId = item.related?.id || item.relatedModel?.id || ''
   const shopId = item.shopId || item.related?.shop_id || item.relatedModel?.shop_id
+  const bookingId = item.related?.booking_id || item.relatedModel?.booking_id
+  // Query keys must match what the target pages read: focusUser, focusShop, focusBooking.
   switch (typeKey) {
     case 'booking':
-      return { name: 'admin-bookings', query: { bookingId: targetId || '' } }
+      return { name: 'admin-bookings', query: targetId ? { focusBooking: targetId } : {} }
     case 'report':
     case 'damagereport':
-      return { name: 'admin-reports', query: { reportId: targetId || '' } }
+      return { name: 'admin-bookings', query: bookingId ? { focusBooking: bookingId } : {} }
     case 'shop':
-      return { name: 'admin-shops', query: { shopId: targetId || shopId || '' } }
+      return { name: 'admin-shops', query: (targetId || shopId) ? { focusShop: targetId || shopId } : {} }
     case 'payment':
-      return { name: 'admin-financials', query: shopId ? { shopId } : {} }
+      return { name: 'admin-financials' }
     case 'user':
-      return { name: 'admin-users', query: { userId: targetId || '' } }
-    case 'message':
-      return { name: 'admin-notifications' }
+      return { name: 'admin-users', query: targetId ? { focusUser: targetId } : {} }
     default:
       return null
   }
 }
 
-const handleNotificationClick = (item) => {
-  const target = resolveAdminNotificationRoute(item)
-  if (target) {
-    router.push(target)
-  } else {
-    openNotificationDetail(item)
-  }
+const detailRoute = computed(() => (detailNotification.value ? resolveAdminNotificationRoute(detailNotification.value) : null))
+
+const goToRelated = (item) => {
+  const target = item ? resolveAdminNotificationRoute(item) : null
+  if (!target) return
+  closeDetailModal()
+  router.push(target)
 }
 
 const closeDetailModal = () => {
@@ -477,7 +490,6 @@ function isWithinNewWindow(timestamp) {
   return value > 0 && Date.now() - value <= NEW_WINDOW_MS
 }
 
-const isNewNotification = (item) => item.status === 'unread' && isWithinNewWindow(item.timestamp)
 
 const formatRelativeTime = (timestamp) => {
   const value = Number(new Date(timestamp))
@@ -617,7 +629,6 @@ const handlePlatformSendClick = async () => {
     platformMessage.value = ''
     loadNotifications(null, { include_all: true })
     platformPopupVisible.value = false
-    activeCategory.value = 'all'
   } catch (err) {
     toast.error(err?.response?.data?.message || err?.message || 'Failed to send information.')
   } finally {
@@ -630,21 +641,15 @@ const handlePlatformReset = () => {
   platformMessage.value = ''
 }
 
-const handlePlatformCancel = () => {
-  platformPopupVisible.value = false
-  activeCategory.value = 'all'
+const openPlatformPopup = () => {
   handlePlatformReset()
+  platformPopupVisible.value = true
 }
 
-watch(
-  () => activeCategory.value,
-  (value) => {
-    platformPopupVisible.value = value === PLATFORM_CATEGORY_KEY
-    if (!platformPopupVisible.value) {
-      handlePlatformReset()
-    }
-  }
-)
+const handlePlatformCancel = () => {
+  platformPopupVisible.value = false
+  handlePlatformReset()
+}
 
 const toggleRecentView = () => {
   showRecentOnly.value = !showRecentOnly.value
@@ -652,7 +657,16 @@ const toggleRecentView = () => {
 
 const clearSearch = () => {
   searchText.value = ''
-  showRecentOnly.value = true
+}
+
+const hasActiveFilters = computed(
+  () => activeCategory.value !== 'all' || hasSearchTerm.value || showRecentOnly.value
+)
+
+const resetFilters = () => {
+  activeCategory.value = 'all'
+  searchText.value = ''
+  showRecentOnly.value = false
 }
 
 const refreshNotifications = () => loadNotifications(null, { include_all: true }).catch(() => {})
@@ -661,8 +675,8 @@ const handleToggleRead = async (item) => {
   if (!canManageReadState(item)) return
   try {
     await toggleReadStatus(item.id)
-  } catch (err) {
-    toast.error('Unable to change notification status.')
+  } catch {
+    // Non-critical: the notification simply stays unread.
   }
 }
 
@@ -700,7 +714,7 @@ watch(
   font-size: 0.65rem;
   text-transform: uppercase;
   letter-spacing: 0.1em;
-  color: #6b7280;
+  color: #64748b;
   margin: 0 0 2px;
 }
 
@@ -708,12 +722,12 @@ watch(
   font-size: 1.2rem;
   font-weight: 700;
   margin: 0;
-  color: #111827;
+  color: #0f172a;
 }
 
 .subhead {
   font-size: 0.78rem;
-  color: #6b7280;
+  color: #64748b;
   margin: 2px 0 0;
   max-width: 32rem;
 }
@@ -726,12 +740,12 @@ watch(
 
 .unread-pill {
   background: #fff;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   border-radius: 999px;
   padding: 4px 12px;
   font-weight: 600;
   font-size: 0.75rem;
-  color: #374151;
+  color: #334155;
   white-space: nowrap;
 }
 
@@ -757,7 +771,7 @@ watch(
   padding: 6px 10px;
   border-radius: 8px;
   background: #fff;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   transition: border-color 0.15s ease;
 }
 
@@ -797,7 +811,7 @@ watch(
 .category-filters__label {
   font-size: 0.7rem;
   font-weight: 600;
-  color: #6b7280;
+  color: #64748b;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   margin-right: 4px;
@@ -805,13 +819,13 @@ watch(
 
 .category-chip {
   background: #fff;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   border-radius: 999px;
   padding: 4px 12px;
   font-size: 0.75rem;
   font-weight: 500;
   cursor: pointer;
-  color: #6b7280;
+  color: #64748b;
   transition: all 0.12s ease;
 }
 
@@ -896,7 +910,7 @@ watch(
   height: 36px;
   min-width: 36px;
   border-radius: 50%;
-  background: #eef2ff;
+  background: #eff6ff;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -921,7 +935,7 @@ watch(
   right: 1px;
   width: 7px;
   height: 7px;
-  background: #ef4444;
+  background: #dc2626;
   border-radius: 50%;
   border: 1.5px solid #fff;
 }
@@ -1006,6 +1020,13 @@ watch(
   cursor: pointer;
   transition: background 0.15s ease;
   font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.empty-state p {
+  margin: 0 0 10px;
 }
 
 .primary-pill:hover:not(:disabled) {
@@ -1064,13 +1085,13 @@ watch(
   margin: 0;
   font-size: 0.9rem;
   font-weight: 700;
-  color: #111827;
+  color: #0f172a;
 }
 
 .platform-popup__subtitle {
   margin: 2px 0 0;
   font-size: 0.75rem;
-  color: #6b7280;
+  color: #64748b;
 }
 
 .platform-popup__close {
@@ -1094,7 +1115,7 @@ watch(
 
 .platform-popup__summary {
   font-size: 0.75rem;
-  color: #6b7280;
+  color: #64748b;
   margin: 0;
   background: #f8fafc;
   border-radius: 8px;
@@ -1270,7 +1291,7 @@ watch(
 .notification-detail-modal__subtitle {
   margin: 2px 0 0;
   font-size: 0.75rem;
-  color: #6b7280;
+  color: #64748b;
 }
 
 .notification-detail-modal__close {

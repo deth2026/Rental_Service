@@ -239,7 +239,7 @@ router.beforeEach((to, from, next) => {
   const userRole = getUserRole();
 
   if (requiresAuth && !isAuth) {
-    next('/login');
+    next({ path: '/login', query: { redirect: to.fullPath } });
     return;
   }
 

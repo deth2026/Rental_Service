@@ -12,15 +12,16 @@
             {{ $t('appTagline') }}
           </div>
           <h1>{{ $t('startYourJourney') }}<br /><span class="journey-highlight">{{ $t('inMinutes') }}</span></h1>
-          <p>{{ $t('accessAFleetOfPremiumVehiclesAtYourFingertipsRentForAnHourDriveForALifetime2') }}</p>
+          <p>{{ $t('authHeroDesc') }}</p>
         </div>
 
         <div class="review-card">
-          <div class="stars">★★★★★</div>
-          <p class="review-text">{{ $t('theEasiestRentalExperienceIVeEverHadNoPaperworkJustPureDrivingPleasure2') }}</p>
+          <p class="review-text">
+            <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+            {{ $t('authValueTitle') }}
+          </p>
           <div class="review-user">
-            <strong>{{ $t('alexRivera') }}</strong>
-            <span>{{ $t('platinumMember') }}</span>
+            <span>{{ $t('authValueDesc') }}</span>
           </div>
         </div>
       </div>
@@ -49,11 +50,7 @@
         <div class="selected-role" v-if="selectedRole">
           <span class="role-label">{{ $t('selectedRole') }}:</span>
           <span class="role-badge" :data-role="selectedRole">{{
-            selectedRole === "customer"
-              ? "Customer"
-              : selectedRole === "shop_owner"
-              ? "Shop Owner"
-              : "Admin"
+            selectedRole === "shop_owner" ? $t('shopOwner') : $t('customer')
           }}</span>
           <button type="button" @click="changeRole" class="change-role-btn">{{ $t('changeRole') }}</button>
         </div>
@@ -74,36 +71,11 @@
         </div>
 
         <form @submit.prevent="handleRegister" novalidate>
-          <div class="location-guard-card" :class="{ granted: locationGranted }">
-            <div class="guard-icon">
-              <i :class="locationGranted ? 'fa-solid fa-circle-check' : 'fa-solid fa-location-crosshairs'"></i>
-            </div>
-            <div class="guard-copy">
-              <strong>{{ locationGranted ? $t('locationGranted') : $t('locationRequired') }}</strong>
-              <p>
-                {{
-                  locationGranted
-                    ? $t('locationGrantedDesc')
-                    : $t('locationDesc')
-                }}
-              </p>
-              <button
-                v-if="!locationGranted"
-                type="button"
-                class="location-enable-btn"
-                @click="requestLocationAccess"
-                :disabled="isRequestingLocation"
-              >
-                {{ isRequestingLocation ? $t('detectingLocation') : $t('allowLocation') }}
-              </button>
-            </div>
-          </div>
-
           <div class="form-group">
             <label><span class="required-star">*</span> {{ $t('fullName') }}</label>
             <input
               type="text"
-              placeholder="John Doe"
+              :placeholder="$t('fullName')"
               v-model="form.fullName"
               :class="{ error: errors.fullName }"
               required
@@ -150,11 +122,13 @@
                   placeholder="••••••••"
                   v-model="form.password"
                   :class="{ error: errors.password }"
+                  autocomplete="new-password"
                   required
                 />
                 <button
                   type="button"
                   class="toggle-password"
+                  :aria-label="showPassword ? $t('hidePassword') : $t('showPassword')"
                   @click="showPassword = !showPassword"
                 >
                   <svg
@@ -196,6 +170,7 @@
               <span class="error-text" v-if="errors.password">{{
                 errors.password
               }}</span>
+              <span v-else class="password-hint">{{ $t('min8CharsUppercaseLowercaseNumberSpecialCharacter') }}</span>
             </div>
             <div class="form-group">
               <label><span class="required-star">*</span> {{ $t('confirmPassword') }}</label>
@@ -210,6 +185,7 @@
                 <button
                   type="button"
                   class="toggle-password"
+                  :aria-label="showConfirmPassword ? $t('hidePassword') : $t('showPassword')"
                   @click="showConfirmPassword = !showConfirmPassword"
                 >
                   <svg
@@ -265,29 +241,23 @@
           <router-link to="/login" class="register-link">{{ $t('loginLink') }}</router-link>
         </div>
 
-        <div class="divider">
-          <span>{{ $t('orContinueWith') }}</span>
-        </div>
         <p class="terms">
           {{ $t('termsRegister') }}
         </p>
       </div>
     </div>
-    <ToastStack />
   </div>
 </template>
 
 <script setup>
 import { API_BASE } from '@/services/apiBase'
-import { onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { reactive, ref } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { registerUser, setSession } from "../../services/auth";
-import { hasLocationAccess, saveLocationAccess } from "../../utils/locationAccess";
+import { setSession } from "../../services/auth";
 import { useToast } from "../../composables/useToast";
 import "../../css/login.css";
 import Logo from '@/components/Logo.vue'
-import ToastStack from '@/components/ToastStack.vue'
 
 const { t } = useI18n();
 
@@ -299,16 +269,10 @@ const errors = ref({});
 const successMessage = ref("");
 const showPassword = ref(false);
 const showConfirmPassword = ref(false);
-const locationGranted = ref(hasLocationAccess());
-const isRequestingLocation = ref(false);
 
-// Get role from query parameter or default to customer
-const selectedRole = ref(route.query.role || "customer");
-
-// Redirect admin to login page - admin cannot register
-if (selectedRole.value === 'admin') {
-  router.push("/login");
-}
+// Only customers and shop owners can sign up; anything else falls back to customer.
+const requestedRole = String(route.query.role || "customer");
+const selectedRole = ref(requestedRole === "shop_owner" ? "shop_owner" : "customer");
 
 const form = reactive({
   fullName: "",
@@ -316,44 +280,48 @@ const form = reactive({
   phone: "",
   password: "",
   confirmPassword: "",
-  role: selectedRole.value, // Set role from query parameter
+  role: selectedRole.value,
 });
 
-const syncLocationState = () => {
-  locationGranted.value = hasLocationAccess();
-};
+// Same rule as Settings → Change password: 8+ chars, upper & lower case, number, symbol.
+const isStrongPassword = (value) =>
+  value.length >= 8 &&
+  /[A-Z]/.test(value) &&
+  /[a-z]/.test(value) &&
+  /[0-9]/.test(value) &&
+  /[^A-Za-z0-9]/.test(value);
 
 const validateForm = () => {
   const newErrors = {};
 
   if (!form.fullName.trim()) {
-    newErrors.fullName = "Full name is required";
-  } else if (form.fullName.length < 2) {
-    newErrors.fullName = "Name must be at least 2 characters";
+    newErrors.fullName = t("fullNameRequired");
+  } else if (form.fullName.trim().length < 2) {
+    newErrors.fullName = t("nameTooShort");
   }
 
   if (!form.email.trim()) {
-    newErrors.email = "Email is required";
-  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) {
-    newErrors.email = "Please enter a valid email";
+    newErrors.email = t("emailRequired");
+  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+    newErrors.email = t("emailInvalid");
   }
 
   if (!form.phone.trim()) {
-    newErrors.phone = "Phone number is required";
-  } else if (!/^\+?[\d\s\-\(\)]{7,15}$/.test(form.phone.replace(/\s/g, ""))) {
-    newErrors.phone = "Please enter a valid phone number";
+    newErrors.phone = t("phoneRequired");
+  } else if (!/^\+?[\d\-()]{7,15}$/.test(form.phone.replace(/\s/g, ""))) {
+    newErrors.phone = t("phoneInvalid");
   }
 
   if (!form.password) {
-    newErrors.password = "Password is required";
-  } else if (form.password.length < 8) {
-    newErrors.password = "Password must be at least 8 characters";
+    newErrors.password = t("passwordRequired");
+  } else if (!isStrongPassword(form.password)) {
+    newErrors.password = t("passwordRuleError");
   }
 
   if (!form.confirmPassword) {
-    newErrors.confirmPassword = "Please confirm your password";
+    newErrors.confirmPassword = t("confirmPasswordRequired");
   } else if (form.password !== form.confirmPassword) {
-    newErrors.confirmPassword = "Passwords do not match";
+    newErrors.confirmPassword = t("passwordsDoNotMatch");
   }
 
   errors.value = newErrors;
@@ -361,11 +329,6 @@ const validateForm = () => {
 };
 
 const handleRegister = async () => {
-  if (!locationGranted.value) {
-    errors.value = { email: "Please allow location access before registering." };
-    return;
-  }
-
   if (!validateForm()) {
     return;
   }
@@ -384,8 +347,6 @@ const handleRegister = async () => {
       role: selectedRole.value || 'customer',
     };
 
-    console.log("Registering with payload:", payload);
-
     const requestInit = {
       method: "POST",
       headers: {
@@ -397,16 +358,13 @@ const handleRegister = async () => {
 
     // Try /api/register first (points to AuthController)
     let response = await fetch(`${API_BASE}/register`, requestInit);
-    console.log("Response status:", response.status);
-    
+
     // If 404, try /api/users/register as fallback
     if (response.status === 404) {
       response = await fetch(`${API_BASE}/users/register`, requestInit);
-      console.log("Fallback response status:", response.status);
     }
 
     const data = await response.json().catch(() => ({}));
-    console.log("Response data:", data);
 
     if (response.ok) {
       // Store token & user from response so they're auto-logged in
@@ -414,19 +372,16 @@ const handleRegister = async () => {
         setSession({ token: data.token, user: data.user });
       }
 
-      // Reset form
       form.fullName = "";
       form.email = "";
       form.phone = "";
       form.password = "";
       form.confirmPassword = "";
 
-      // Welcome toast to confirm auto-login
-      toast.success('Welcome! You are now signed in.');
+      toast.success(t("welcomeSignedIn"));
 
-      // Redirect based on role — no need to sign in again
       const userRole = data.user?.role || selectedRole.value || 'customer';
-      successMessage.value = "Registration successful! Redirecting...";
+      successMessage.value = t("registrationSuccessRedirecting");
       setTimeout(() => {
         if (userRole === 'admin') {
           router.push('/admin');
@@ -435,96 +390,31 @@ const handleRegister = async () => {
         } else {
           router.push('/view_shop');
         }
-      }, 1500);
+      }, 1200);
+    } else if (data.errors) {
+      const newErrors = {};
+      Object.keys(data.errors).forEach((field) => {
+        newErrors[field === "name" ? "fullName" : field] =
+          Array.isArray(data.errors[field])
+            ? data.errors[field][0]
+            : data.errors[field];
+      });
+      errors.value = newErrors;
+    } else if (response.status >= 500) {
+      errors.value = { email: t("errorServer") };
     } else {
-      // Handle validation errors from backend
-      if (data.errors) {
-        const newErrors = {};
-        Object.keys(data.errors).forEach((field) => {
-          newErrors[field === "name" ? "fullName" : field] =
-            Array.isArray(data.errors[field]) 
-              ? data.errors[field][0] 
-              : data.errors[field];
-        });
-        errors.value = newErrors;
-      } else {
-        errors.value.email = data.message || "Registration failed. Please try again.";
-      }
+      errors.value = { email: data.message || t("registrationFailed") };
     }
-  } catch (error) {
-    console.error("Registration error:", error);
-    errors.value.email = error.message || "Network error. Please check if backend is running.";
+  } catch {
+    errors.value = { email: t("errorNetwork") };
   } finally {
     isLoading.value = false;
   }
 };
 
-const requestLocationAccess = () => {
-  if (isRequestingLocation.value) return;
-  if (!navigator?.geolocation) {
-    errors.value = { email: "Your browser does not support geolocation." };
-    return;
-  }
-
-  isRequestingLocation.value = true;
-  errors.value = {};
-
-  navigator.geolocation.getCurrentPosition(
-    (position) => {
-      const location = saveLocationAccess({
-        lat: position.coords.latitude,
-        lng: position.coords.longitude,
-      });
-      locationGranted.value = Boolean(location);
-      isRequestingLocation.value = false;
-      if (!location) {
-        errors.value = { email: "Could not save location. Please try again." };
-        return;
-      }
-      window.dispatchEvent(
-        new CustomEvent("location-access-updated", {
-          detail: { granted: true, location },
-        })
-      );
-    },
-    (error) => {
-      isRequestingLocation.value = false;
-      errors.value = {
-        email:
-          error?.code === 1
-            ? "Location permission was denied. Please allow it to continue."
-            : "Unable to get your location. Please try again.",
-      };
-    },
-    { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
-  );
-};
-
-const clearError = (field) => {
-  if (errors.value[field]) {
-    delete errors.value[field];
-  }
-};
-
-const togglePassword = () => {
-  showPassword.value = !showPassword.value;
-};
-
-const toggleConfirmPassword = () => {
-  showConfirmPassword.value = !showConfirmPassword.value;
-};
-
 const changeRole = () => {
   router.push("/chooserole");
 };
-
-onMounted(() => {
-  window.addEventListener("location-access-updated", syncLocationState);
-});
-
-onBeforeUnmount(() => {
-  window.removeEventListener("location-access-updated", syncLocationState);
-});
 </script>
 
 <style>

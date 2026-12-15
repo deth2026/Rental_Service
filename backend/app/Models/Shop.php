@@ -23,6 +23,7 @@ class Shop extends Model
         'location',
         'phone',
         'img_url',
+        'qr_img_url',
         'latitude',
         'longitude',
         'map_url',

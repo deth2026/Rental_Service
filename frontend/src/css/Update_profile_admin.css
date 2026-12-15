@@ -10,7 +10,7 @@
 :root {
   /* Primary Colors - Cyan Theme */
   --mp-cyan: #0ea5e9;
-  --mp-cyan-2: #22d3ee;
+  --mp-cyan-2: #0ea5e9;
   --mp-blue-900: #0b1220;
   --mp-blue-850: #0d172a;
   --mp-blue-800: #0f1d34;
@@ -33,11 +33,11 @@
   --mp-shadow: 0 14px 35px rgba(2, 6, 23, 0.08);
   
   /* Status Colors */
-  --success: #10b981;
-  --success-light: #22c55e;
+  --success: #16a34a;
+  --success-light: #16a34a;
   --warning: #f59e0b;
-  --warning-light: #fb923c;
-  --danger: #ef4444;
+  --warning-light: #d97706;
+  --danger: #dc2626;
   --danger-light: #fb7185;
   /* Shared brand primary – same blue used by Customer & Shop Owner settings */
   --primary: #2563eb;
@@ -178,7 +178,7 @@
   width: 140px;
   height: 140px;
   border-radius: var(--radius-full);
-  background: linear-gradient(135deg, var(--mp-cyan) 0%, #0891b2 100%);
+  background: linear-gradient(135deg, var(--mp-cyan) 0%, #0ea5e9 100%);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -250,7 +250,7 @@
   padding: 0 20px;
   background: transparent;
   color: var(--danger);
-  border: 1px solid rgba(239, 68, 68, 0.25);
+  border: 1px solid rgba(220, 38, 38, 0.25);
   border-radius: var(--radius-md);
   font-size: 13px;
   font-weight: 600;
@@ -263,7 +263,7 @@
 }
 
 .btn-remove:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.1);
+  background: rgba(220, 38, 38, 0.1);
   border-color: var(--danger);
 }
 
@@ -485,13 +485,13 @@
 .notification-icon {
   width: 48px;
   height: 48px;
-  background: rgba(139, 92, 246, 0.12);
-  border: 1px solid rgba(139, 92, 246, 0.18);
+  background: rgba(37, 99, 235, 0.12);
+  border: 1px solid rgba(37, 99, 235, 0.18);
   border-radius: var(--radius-md);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #8b5cf6;
+  color: #2563eb;
 }
 
 .notification-icon svg {
@@ -502,9 +502,9 @@
 .badge-enabled {
   height: 28px;
   padding: 0 12px;
-  background: rgba(139, 92, 246, 0.12);
-  border: 1px solid rgba(139, 92, 246, 0.18);
-  color: #8b5cf6;
+  background: rgba(37, 99, 235, 0.12);
+  border: 1px solid rgba(37, 99, 235, 0.18);
+  color: #2563eb;
   font-size: 0.6875rem;
   font-weight: 800;
   border-radius: var(--radius-full);
@@ -591,15 +591,15 @@
 }
 
 .alert-success {
-  background: rgba(34, 197, 94, 0.12);
-  color: #15803d;
-  border-color: rgba(34, 197, 94, 0.18);
+  background: rgba(22, 163, 74, 0.12);
+  color: #16a34a;
+  border-color: rgba(22, 163, 74, 0.18);
 }
 
 .alert-error {
-  background: rgba(239, 68, 68, 0.12);
-  color: #b91c1c;
-  border-color: rgba(239, 68, 68, 0.18);
+  background: rgba(220, 38, 38, 0.12);
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.18);
 }
 
 /* ========================================
@@ -688,115 +688,4 @@
     width: 100%;
     justify-content: center;
   }
-}
-
-/* ========================================
-   Dark Theme Support
-   ======================================== */
-:root[data-theme='dark'] {
-  --mp-bg: #070b14;
-  --mp-card: #0b1220;
-  --mp-border: rgba(148, 163, 184, 0.16);
-  --mp-text: #e5e7eb;
-  --mp-muted: #9ca3af;
-  --mp-shadow: 0 18px 38px rgba(0, 0, 0, 0.35);
-}
-
-:root[data-theme='dark'] .page-head {
-  background: linear-gradient(145deg, #0b1220 0%, #070b14 100%);
-}
-
-:root[data-theme='dark'] .profile-photo-card,
-:root[data-theme='dark'] .personal-info-card,
-:root[data-theme='dark'] .notifications-card {
-  background: linear-gradient(145deg, #0b1220 0%, #070b14 100%);
-}
-
-:root[data-theme='dark'] .profile-photo-wrapper {
-  border-color: rgba(148, 163, 184, 0.2);
-}
-
-:root[data-theme='dark'] .security-status {
-  background: rgba(148, 163, 184, 0.08);
-}
-
-:root[data-theme='dark'] .card-header {
-  color: #ffffff;
-}
-
-:root[data-theme='dark'] .form-group input,
-:root[data-theme='dark'] .form-group textarea {
-  background: rgba(148, 163, 184, 0.08);
-  border-color: rgba(148, 163, 184, 0.2);
-  color: #ffffff;
-}
-
-:root[data-theme='dark'] .form-group input:focus,
-:root[data-theme='dark'] .form-group textarea:focus {
-  background: #0b1220;
-  border-color: var(--mp-cyan);
-}
-
-:root[data-theme='dark'] .form-group label,
-:root[data-theme='dark'] .profile-photo-label,
-:root[data-theme='dark'] .security-label,
-:root[data-theme='dark'] .notification-text h3 {
-  color: #ffffff;
-}
-
-:root[data-theme='dark'] .form-actions {
-  border-top-color: rgba(148, 163, 184, 0.16);
-}
-
-:root[data-theme='dark'] .btn-cancel {
-  border-color: rgba(148, 163, 184, 0.2);
-  color: var(--mp-muted);
-}
-
-:root[data-theme='dark'] .btn-cancel:hover {
-  background: rgba(148, 163, 184, 0.1);
-  color: #ffffff;
-}
-
-/* Legacy dark theme support for admin-layout */
-.admin-layout.dark-theme {
-  --mp-bg: #070b14;
-  --mp-card: #0b1220;
-  --mp-border: rgba(148, 163, 184, 0.16);
-  --mp-text: #e5e7eb;
-  --mp-muted: #9ca3af;
-}
-
-.admin-layout.dark-theme .profile-photo-card,
-.admin-layout.dark-theme .personal-info-card,
-.admin-layout.dark-theme .notifications-card {
-  background: linear-gradient(145deg, #0b1220 0%, #070b14 100%);
-  border-color: rgba(148, 163, 184, 0.16);
-}
-
-.admin-layout.dark-theme .security-status {
-  background: rgba(148, 163, 184, 0.08);
-}
-
-.admin-layout.dark-theme .card-header {
-  color: #ffffff;
-}
-
-.admin-layout.dark-theme .form-group label,
-.admin-layout.dark-theme .profile-photo-label,
-.admin-layout.dark-theme .security-label {
-  color: #ffffff;
-}
-
-.admin-layout.dark-theme .form-group input,
-.admin-layout.dark-theme .form-group textarea {
-  background: rgba(148, 163, 184, 0.08);
-  border-color: rgba(148, 163, 184, 0.2);
-  color: #ffffff;
-}
-
-.admin-layout.dark-theme .form-group input:focus,
-.admin-layout.dark-theme .form-group textarea:focus {
-  border-color: var(--mp-cyan);
-  background: #0b1220;
 }

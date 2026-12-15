@@ -14,7 +14,7 @@
   align-items: center;
   margin-bottom: 32px;
   background: #ffffff;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   border-radius: 16px;
   padding: 24px 32px;
   box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
@@ -31,7 +31,7 @@
 }
 
 .header-content .page-title i {
-  color: #667eea;
+  color: #2563eb;
   font-size: 28px;
 }
 
@@ -52,7 +52,7 @@
   align-items: center;
   gap: 8px;
   padding: 12px 20px;
-  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  background: linear-gradient(135deg, #16a34a 0%, #059669 100%);
   color: white;
   border: none;
   border-radius: 10px;
@@ -72,7 +72,7 @@
   align-items: center;
   gap: 8px;
   padding: 12px 20px;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
   color: white;
   border: none;
   border-radius: 10px;
@@ -117,7 +117,7 @@
 
 .stat-card {
   background: #ffffff;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   border-radius: 16px;
   padding: 24px;
   box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
@@ -137,7 +137,7 @@
   left: 0;
   right: 0;
   height: 4px;
-  background: linear-gradient(90deg, #667eea, #764ba2);
+  background: linear-gradient(90deg, #2563eb, #1d4ed8);
 }
 
 .stat-card:hover {
@@ -158,12 +158,12 @@
 }
 
 .earnings-card .stat-icon {
-  background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+  background: linear-gradient(135deg, #16a34a 0%, #059669 100%);
   box-shadow: 0 4px 12px rgba(16, 185, 129, 0.3);
 }
 
 .monthly-card .stat-icon {
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #2563eb 100%);
   box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
 }
 
@@ -207,7 +207,7 @@
 }
 
 .trend-up {
-  color: #10b981;
+  color: #16a34a;
 }
 
 .trend-neutral {
@@ -217,7 +217,7 @@
 /* Filter Bar */
 .filter-bar {
   background: #ffffff;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   border-radius: 16px;
   padding: 24px;
   margin-bottom: 32px;
@@ -247,7 +247,7 @@
 }
 
 .filter-group label i {
-  color: #667eea;
+  color: #2563eb;
   font-size: 12px;
 }
 
@@ -264,7 +264,7 @@
 
 .filter-select:focus {
   outline: none;
-  border-color: #667eea;
+  border-color: #2563eb;
   box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
 }
 
@@ -290,7 +290,7 @@
 }
 
 .date-group label i {
-  color: #667eea;
+  color: #2563eb;
   font-size: 12px;
 }
 
@@ -304,7 +304,7 @@
 
 .date-input:focus {
   outline: none;
-  border-color: #667eea;
+  border-color: #2563eb;
   box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
 }
 
@@ -338,7 +338,7 @@
 /* Table Container */
 .table-container {
   background: #ffffff;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   border-radius: 16px;
   padding: 32px;
   box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
@@ -357,8 +357,8 @@
 .spinner {
   width: 48px;
   height: 48px;
-  border: 4px solid #f3f4f6;
-  border-top: 4px solid #667eea;
+  border: 4px solid #f1f5f9;
+  border-top: 4px solid #2563eb;
   border-radius: 50%;
   animation: spin 1s linear infinite;
   margin-bottom: 16px;
@@ -385,7 +385,7 @@
 
 .error-content i {
   font-size: 48px;
-  color: #ef4444;
+  color: #dc2626;
   margin-bottom: 16px;
 }
 
@@ -406,7 +406,7 @@
   align-items: center;
   gap: 8px;
   padding: 12px 20px;
-  background: #ef4444;
+  background: #dc2626;
   color: white;
   border: none;
   border-radius: 10px;
@@ -442,7 +442,7 @@
 }
 
 .record-count i {
-  color: #667eea;
+  color: #2563eb;
 }
 
 .cache-indicator {
@@ -490,7 +490,7 @@
 }
 
 .payments-table th i {
-  color: #667eea;
+  color: #2563eb;
   margin-right: 8px;
   font-size: 12px;
 }
@@ -519,7 +519,7 @@
 .id-cell .payment-id {
   font-family: 'Courier New', monospace;
   font-weight: 600;
-  color: #667eea;
+  color: #2563eb;
 }
 
 .booking-cell .booking-ref {
@@ -536,7 +536,7 @@
 
 .amount-cell .amount {
   font-weight: 700;
-  color: #10b981;
+  color: #16a34a;
   font-size: 16px;
 }
 
@@ -703,17 +703,17 @@
 
 .empty-debug summary {
   font-weight: 600;
-  color: #374151;
+  color: #334155;
   cursor: pointer;
   padding: 8px;
-  background: #f3f4f6;
+  background: #f1f5f9;
   border-radius: 4px;
   margin-bottom: 8px;
 }
 
 .empty-debug pre {
   font-size: 11px;
-  color: #6b7280;
+  color: #64748b;
   margin: 4px 0;
   white-space: pre-wrap;
   word-break: break-word;
@@ -745,7 +745,7 @@
 .clear-btn:focus,
 .export-btn:focus,
 .refresh-btn:focus {
-  outline: 2px solid #667eea;
+  outline: 2px solid #2563eb;
   outline-offset: 2px;
 }
 
@@ -923,9 +923,9 @@
   align-items: center;
   gap: 6px;
   padding: 6px 10px;
-  background: #f3f4f6;
+  background: #f1f5f9;
   color: #64748b;
-  border: 1px solid #d1d5db;
+  border: 1px solid #cbd5e1;
   border-radius: 6px;
   font-size: 11px;
   cursor: pointer;
@@ -933,8 +933,8 @@
 }
 
 .debug-btn:hover {
-  background: #e5e7eb;
-  color: #374151;
+  background: #e2e8f0;
+  color: #334155;
 }
 
 .debug-stats {

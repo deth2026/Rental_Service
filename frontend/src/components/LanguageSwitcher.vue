@@ -164,7 +164,7 @@ const switchLang = (code) => {
 :root[data-theme='dark'] .lang-switcher--wide .lang-switcher__btn--active,
 .dark-theme .lang-switcher--wide .lang-switcher__btn--active {
   background: #1d4ed8;
-  border-color: #3b82f6;
+  border-color: #2563eb;
   color: #ffffff;
 }
 

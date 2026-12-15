@@ -2,7 +2,7 @@
 import { API_ORIGIN } from '@/services/apiBase'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useAdminStore } from '../../stores/adminStore.js'
+import { useAdminStore, isRevenueBooking } from '../../stores/adminStore.js'
 import { useToast } from '../../composables/useToast.js'
 import ConfirmModal from '../../components/ConfirmModal.vue'
 
@@ -42,6 +42,9 @@ const deleteShopMessage = computed(() => {
   return 'Are you sure you want to delete this shop?'
 })
 
+// Quote-escape a CSV cell (wrap in quotes, double any embedded quotes).
+const safeCSV = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`
+
 const statusLabel = (status) => {
   const raw = String(status || '').trim()
   const upper = raw.toUpperCase()
@@ -59,7 +62,7 @@ const matchesTab = (shop) => {
   const label = statusLabel(shop.status)
   if (activeTab.value === 'all') return true
   if (activeTab.value === 'active') return label === 'ACTIVE'
-  if (activeTab.value === 'pending') return label === 'PENDING'
+  if (activeTab.value === 'inactive') return label !== 'ACTIVE'
   return true
 }
 
@@ -110,8 +113,9 @@ const downloadShops = () => {
     s.status || '',
     s.created_at || ''
   ])
-  const csvContent = [headers, ...rows].map(row => row.map(cell => `"${cell}"`).join(',')).join('\n')
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+  const csvContent = [headers, ...rows].map(row => row.map(safeCSV).join(',')).join('\n')
+  // BOM so Excel opens UTF-8 (Khmer) text correctly.
+  const blob = new Blob(['\ufeff' + csvContent], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -152,20 +156,12 @@ const fleetCountByShop = computed(() => {
   return map
 })
 
-// Same rule as the admin dashboard: only paid/confirmed/completed bookings count as revenue.
-const REVENUE_STATUSES = ['paid', 'completed', 'confirmed']
+// Same rule as the rest of the admin panel (shared helper in adminStore).
 const revenueByShop = computed(() => {
   const map = new Map()
   admin.state.bookings.forEach((booking) => {
-    if (!REVENUE_STATUSES.includes(String(booking?.status || '').toLowerCase())) return
-    const amount = Number(
-      booking?.total_amount ??
-      booking?.total_price ??
-      booking?.price ??
-      booking?.gross_amount ??
-      booking?.amount ??
-      0
-    ) || 0
+    if (!isRevenueBooking(booking)) return
+    const amount = admin.toAmount(booking)
     const key = String(booking.shop_id ?? booking.shop?.id ?? '')
     if (!key) return
     map.set(key, (map.get(key) || 0) + amount)
@@ -431,6 +427,8 @@ watch(
   }
 )
 
+const retryLoad = () => admin.load({ force: true }).catch(() => {})
+
 onMounted(() => {
   // Use cached data first, then force-refresh if empty so Admin page always tries to recover.
   admin.load()
@@ -452,7 +450,18 @@ onMounted(() => {
         <h1 class="page-title">{{ $t('shopManagement') }}</h1>
         <p class="page-subtitle">{{ $t('manageVerifyAndMonitorAllRegisteredRentalShops') }}</p>
       </div>
+      <div class="head-actions">
+        <button type="button" class="btn btn-primary" @click="openCreate">
+          <i class="fa-solid fa-plus" aria-hidden="true"></i>
+          <span>{{ $t('adminPanel.shops.createShop') }}</span>
+        </button>
+      </div>
     </header>
+
+    <div v-if="admin.loadError" class="admin-state-banner" role="alert">
+      <span>{{ $t('adminPanel.common.loadFailed', { error: admin.loadError }) }}</span>
+      <button type="button" class="btn btn-ghost" :disabled="admin.isLoading" @click="retryLoad">{{ $t('adminPanel.common.retry') }}</button>
+    </div>
 
     <section class="card">
       <div class="card-toolbar">
@@ -463,7 +472,7 @@ onMounted(() => {
         </div>
 
     <div class="toolbar-right">
-      <button type="button" class="icon-btn" title="Download" @click="downloadShops">
+      <button type="button" class="icon-btn" :title="$t('exportCsv')" :aria-label="$t('exportCsv')" @click="downloadShops">
         <i class="fa-solid fa-download" aria-hidden="true"></i>
       </button>
     </div>
@@ -512,13 +521,16 @@ onMounted(() => {
               </td>
               <td><span :class="statusBadgeClass(shop.status)">{{ statusLabel(shop.status) }}</span></td>
               <td class="actions">
-                <button type="button" class="icon-action" title="Edit" :disabled="isUpdating || isCreating || deletingShopId === shop.id || statusChangingShopId === shop.id" @click="openEdit(shop)"><i class="fa-regular fa-pen-to-square"></i></button>
-                <button type="button" class="icon-action" title="Delete" :disabled="deletingShopId === shop.id || isUpdating || isCreating" @click="requestDelete(shop)"><i class="fa-regular fa-trash-can"></i></button>
-                <button type="button" class="icon-action" title="Disable" :disabled="statusChangingShopId === shop.id || isUpdating || isCreating" @click="disable(shop)"><i class="fa-regular fa-circle-xmark"></i></button>
+                <button type="button" class="icon-action" :title="$t('edit')" :aria-label="$t('edit')" :disabled="isUpdating || isCreating || deletingShopId === shop.id || statusChangingShopId === shop.id" @click="openEdit(shop)"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></button>
+                <button type="button" class="icon-action" :title="$t('delete')" :aria-label="$t('delete')" :disabled="deletingShopId === shop.id || isUpdating || isCreating" @click="requestDelete(shop)"><i class="fa-regular fa-trash-can" aria-hidden="true"></i></button>
+                <button v-if="statusLabel(shop.status) === 'ACTIVE'" type="button" class="icon-action" :title="$t('adminPanel.shops.disable')" :aria-label="$t('adminPanel.shops.disable')" :disabled="statusChangingShopId === shop.id || isUpdating || isCreating" @click="disable(shop)"><i class="fa-regular fa-circle-xmark" aria-hidden="true"></i></button>
                 <button v-if="statusLabel(shop.status) === 'PENDING'" type="button" class="btn btn-soft" :disabled="statusChangingShopId === shop.id || isUpdating || isCreating" @click="approve(shop)">{{ $t('approve') }}</button>
               </td>
             </tr>
-            <tr v-if="!pagedShops.length">
+            <tr v-if="!pagedShops.length && admin.isLoading">
+              <td colspan="8" class="admin-state-loading">{{ $t('adminPanel.common.loading') }}</td>
+            </tr>
+            <tr v-else-if="!pagedShops.length">
               <td colspan="8" class="table-empty">
                 {{ normalizedQuery ? `No shops matched "${route.query.q}". Try clearing search.` : 'No shops found.' }}
               </td>
@@ -533,9 +545,9 @@ onMounted(() => {
           {{ admin.formatted.fmtNumber(sortedShops.length) }} SHOPS
         </div>
         <div class="pager">
-          <button type="button" class="pager-btn" :disabled="page === 1" @click="page -= 1">‹</button>
+          <button type="button" class="pager-btn" :aria-label="$t('adminPanel.common.prevPage')" :disabled="page === 1" @click="page -= 1">‹</button>
           <button type="button" class="pager-btn is-active">{{ page }}</button>
-          <button type="button" class="pager-btn" :disabled="page === totalPages" @click="page += 1">›</button>
+          <button type="button" class="pager-btn" :aria-label="$t('adminPanel.common.nextPage')" :disabled="page === totalPages" @click="page += 1">›</button>
         </div>
       </div>
     </section>
@@ -547,7 +559,7 @@ onMounted(() => {
             <div class="modal-title">{{ $t('createNewShop') }}</div>
             <div class="modal-sub">{{ $t('addANewRentalShopPendingApprovalByDefault') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeCreate"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeCreate"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
 
 
@@ -595,7 +607,7 @@ onMounted(() => {
                 <input
                   v-model="createForm.name"
                   type="text"
-                  placeholder="e.g. Berlin Elite Rentals"
+                  :placeholder="$t('adminPanel.shops.namePlaceholder')"
                 />
               </label>
               <label class="field">
@@ -640,7 +652,7 @@ onMounted(() => {
             <div class="modal-title">{{ $t('editShop') }}</div>
             <div class="modal-sub">{{ $t('updateShopInformationAndImage') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeEdit"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeEdit"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
 
         <div class="modal-body form-grid">
@@ -686,6 +698,7 @@ onMounted(() => {
       v-model="showDeleteConfirm"
       title="Delete Shop"
       :message="deleteShopMessage"
+      :helper-text="$t('adminPanel.shops.deleteWarning')"
       cancel-text="Cancel"
       confirm-text="Yes"
       variant="danger"
@@ -720,7 +733,7 @@ onMounted(() => {
     border-radius: 12px;
     overflow: hidden;
     background: #fff;
-    border: 1px solid #e5e7eb;
+    border: 1px solid #e2e8f0;
   }
 
   .create-shop-preview__image img {
@@ -766,7 +779,7 @@ onMounted(() => {
     padding: 12px 16px;
     border-radius: 10px;
     background: #fff;
-    border: 1px solid #e5e7eb;
+    border: 1px solid #e2e8f0;
     color: #475569;
     font-size: 0.85rem;
   }

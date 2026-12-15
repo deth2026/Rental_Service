@@ -389,7 +389,7 @@
 }
 
 .error-note {
-  color: #ef4444;
+  color: #dc2626;
   font-size: 0.9rem;
   text-align: center;
   margin-top: 10px;
@@ -504,7 +504,7 @@
 }
 
 .nearest-badge {
-  background: #10b981;
+  background: #16a34a;
   color: #fff;
   padding: 5px 12px;
   border-radius: var(--ud-radius-sm);

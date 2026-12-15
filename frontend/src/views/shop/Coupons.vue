@@ -2,9 +2,11 @@
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { couponApi, shopApi } from '@/services/api'
+import { useToast } from '@/composables/useToast'
 import '../../css/Coupons.css'
 
 const { t } = useI18n()
+const { showToast } = useToast()
 
 const loading = ref(true)
 const error = ref(null)
@@ -29,33 +31,16 @@ const normalizeActiveFlag = (value) => {
   return true
 }
 
-const getStoredUser = () => {
-  try {
-    const raw = localStorage.getItem('user')
-    if (!raw) return null
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? parsed : null
-  } catch {
-    return null
-  }
-}
-
-const getOwnerId = () => {
-  const user = getStoredUser()
-  return user?.id ?? user?.user_id ?? null
-}
-
 const asArray = (payload) => {
   if (Array.isArray(payload)) return payload
   if (Array.isArray(payload?.data)) return payload.data
   return []
 }
 
-// Toast notification
-const toast = ref({ show: false, message: '', type: 'success' })
-const showToast = (message, type = 'success') => {
-  toast.value = { show: true, message, type }
-  setTimeout(() => (toast.value.show = false), 3000)
+// Local YYYY-MM-DD (avoids the UTC shift of toISOString)
+const localToday = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 // Fetch coupons from database
@@ -63,7 +48,7 @@ const fetchCoupons = async () => {
   try {
     loading.value = true
     error.value = null
-    const params = {}
+    const params = { per_page: 500 }
     if (activeShopId.value) {
       params.shop_id = activeShopId.value
     }
@@ -92,7 +77,7 @@ const fetchCoupons = async () => {
     })
   } catch (err) {
     console.error('Error fetching coupons:', err)
-    error.value = 'Failed to load coupons'
+    error.value = t('failedToLoadCoupons')
   } finally {
     loading.value = false
   }
@@ -102,22 +87,17 @@ const loadOwnerShops = async () => {
   try {
     shopsLoading.value = true
     shopLoadError.value = ''
-    const response = await shopApi.getAll()
-    const payload = response.data.data || response.data || []
-    const ownerId = getOwnerId()
-    const shops = asArray(payload)
-    if (ownerId == null) {
-      ownerShops.value = []
-    } else {
-      ownerShops.value = shops.filter((shop) => Number(shop.owner_id) === Number(ownerId))
-    }
+    // An owner has exactly one shop: GET /my-shop (204 / empty when none)
+    const response = await shopApi.getMyShop()
+    const myShop = response?.status === 204 ? null : response?.data
+    ownerShops.value = myShop?.id ? [myShop] : []
     if (!activeShopId.value && ownerShops.value.length) {
       activeShopId.value = String(ownerShops.value[0].id)
     }
     await fetchCoupons()
   } catch (err) {
     console.error('Failed to load shops:', err)
-    shopLoadError.value = 'Unable to load your shops'
+    shopLoadError.value = t('unableToLoadYourShop')
     ownerShops.value = []
   } finally {
     shopsLoading.value = false
@@ -143,15 +123,15 @@ const form = ref({
 
 const openCreate = () => {
   if (shopsLoading.value) {
-    showToast('Still loading your shops, please wait.', 'error')
+    showToast(t('stillLoadingShop'), 'error')
     return
   }
   if (!ownerShops.value.length) {
-    showToast('Please create a shop before adding coupons.', 'error')
+    showToast(t('createShopBeforeCoupons'), 'error')
     return
   }
   editId.value = null
-  const today = new Date().toISOString().split('T')[0]
+  const today = localToday()
   const defaultShopId = activeShopId.value || ownerShops.value[0]?.id || ''
   form.value = {
     code: '',
@@ -180,34 +160,39 @@ const openEdit = (c) => {
   showModal.value = true
 }
 
+const isSaving = ref(false)
 const save = async () => {
+  if (isSaving.value) return
   if (!form.value.code || !form.value.validUntil || !form.value.shopId) {
-    showToast('Please fill in Code, Expire Date, and Shop selection.', 'error')
+    showToast(t('couponRequiredFields'), 'error')
     return
   }
   const payload = {
     code: form.value.code.toUpperCase(),
     discount_percent: form.value.discountPercent !== '' ? Number(form.value.discountPercent) : null,
     discount_amount: form.value.discountAmount !== '' ? Number(form.value.discountAmount) : null,
-    valid_from: form.value.validFrom || new Date().toISOString().split('T')[0],
+    valid_from: form.value.validFrom || localToday(),
     valid_until: form.value.validUntil,
     is_active: form.value.isActive ? 1 : 0,
     shop_id: form.value.shopId ? Number(form.value.shopId) : null
   }
+  isSaving.value = true
   try {
     if (editId.value) {
       await couponApi.update(editId.value, payload)
-      showToast('Coupon updated successfully!', 'success')
+      showToast(t('couponUpdatedSuccess'), 'success')
     } else {
       await couponApi.create(payload)
-      showToast('Coupon created successfully!', 'success')
+      showToast(t('couponCreatedSuccess'), 'success')
     }
     await fetchCoupons()
     showModal.value = false
   } catch (err) {
     console.error('Error saving coupon:', err)
-    const message = err.response?.data?.message || err.response?.data?.errors?.code?.[0] || 'Failed to save coupon. Please try again.'
+    const message = err.response?.data?.errors?.code?.[0] || err.response?.data?.message || t('couponSaveFailed')
     showToast(message, 'error')
+  } finally {
+    isSaving.value = false
   }
 }
 
@@ -233,10 +218,10 @@ const removeCoupon = async () => {
   try {
     await couponApi.delete(deleteId.value)
     await fetchCoupons()
-    showToast('Coupon deleted successfully!', 'success')
+    showToast(t('couponDeletedSuccess'), 'success')
   } catch (err) {
     console.error('Error deleting coupon:', err)
-    showToast('Failed to delete coupon', 'error')
+    showToast(err.response?.data?.message || t('couponDeleteFailed'), 'error')
   } finally {
     cancelDelete()
   }
@@ -258,11 +243,11 @@ const formatDate = (date) => {
 
 const formatId = (id) => `C${String(id).padStart(3, '0')}`
 
-const statusLabels = {
-  active: 'Active',
-  expired: 'Expired',
-  inactive: 'Inactive',
-  'not-started': 'Not started'
+const statusLabelKeys = {
+  active: 'active',
+  expired: 'expired',
+  inactive: 'inactive',
+  'not-started': 'notStarted'
 }
 
 const couponStatusKey = (coupon) => {
@@ -281,7 +266,7 @@ const couponStatusKey = (coupon) => {
   return 'active'
 }
 
-const getStatusLabel = (key) => statusLabels[key] || statusLabels.active
+const getStatusLabel = (key) => t(statusLabelKeys[key] || 'active')
 
 const isExpired = (expireDate) => {
   if (!expireDate) return false
@@ -300,7 +285,7 @@ const escapeCsvValue = (value) => {
 
 const exportCoupons = () => {
   if (!coupons.value.length) {
-    showToast('No coupons available to export.', 'error')
+    showToast(t('noCouponsToExport'), 'error')
     return
   }
 
@@ -329,7 +314,7 @@ const exportCoupons = () => {
   link.click()
   document.body.removeChild(link)
   URL.revokeObjectURL(link.href)
-  showToast('Exported coupon list.', 'success')
+  showToast(t('couponsExported'), 'success')
 }
 
 </script>
@@ -343,7 +328,7 @@ const exportCoupons = () => {
         </div>
         <div class="controls">
           <button class="primary add-btn" @click="openCreate" :disabled="shopsLoading || !hasShops">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="12" y1="5" x2="12" y2="19"></line>
               <line x1="5" y1="12" x2="19" y2="12"></line>
             </svg>
@@ -421,13 +406,13 @@ const exportCoupons = () => {
             </td>
             <td class="actions-cell">
               <div class="coupon-actions">
-                <button class="coupon-action edit" @click="openEdit(c)" title="Edit">
+                <button class="coupon-action edit" @click="openEdit(c)" :title="$t('edit')" :aria-label="$t('edit')">
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
                     <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
                   </svg>
                 </button>
-                <button class="coupon-action delete" @click="confirmDelete(c)" title="Delete">
+                <button class="coupon-action delete" @click="confirmDelete(c)" :title="$t('delete')" :aria-label="$t('delete')">
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <polyline points="3 6 5 6 21 6"/>
                     <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
@@ -440,13 +425,13 @@ const exportCoupons = () => {
       </table>
     </div>
 
-    <!-- Create / Edit Modal - Matching Vehicles.vue Style -->
+    <!-- Create / Edit Modal -->
     <div v-if="showModal" class="add-vehicle-overlay" @click.self="showModal = false">
       <div class="add-vehicle-modal">
         <!-- Header -->
         <div class="add-vehicle-header">
           <h2>{{ editId ? $t('editCoupon') : $t('addNewCoupon') }}</h2>
-          <button class="close-btn" @click="showModal = false">
+          <button class="close-btn" @click="showModal = false" :aria-label="$t('close')">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
               <line x1="18" y1="6" x2="6" y2="18"></line>
               <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -463,7 +448,7 @@ const exportCoupons = () => {
             <h3 class="card-title">{{ $t('couponInformation') }}</h3>
             <div class="form-group">
               <label>{{ $t('couponCode') }}</label>
-              <input v-model="form.code" placeholder="e.g., SUMMER2024" />
+              <input v-model="form.code" :placeholder="$t('couponCodePlaceholder')" />
             </div>
             <div class="form-group">
               <label>{{ $t('shop') }}</label>
@@ -526,29 +511,25 @@ const exportCoupons = () => {
         <!-- Footer -->
         <div class="add-vehicle-footer">
           <button class="discard-btn" @click="showModal = false">{{ $t('cancel') }}</button>
-          <button class="store-btn" @click="save">
+          <button class="store-btn" @click="save" :disabled="isSaving" :aria-busy="isSaving">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
               <polyline points="17 21 17 13 7 13 7 21"></polyline>
               <polyline points="7 3 7 8 15 8"></polyline>
             </svg>
-            {{ editId ? $t('updateCoupon') : $t('storeCoupon') }}
+            {{ isSaving ? $t('saving') : editId ? $t('updateCoupon') : $t('storeCoupon') }}
           </button>
         </div>
       </div>
     </div>
 
-    <!-- Toast Notification -->
-    <div v-if="toast.show" :class="['toast', toast.type]">
-      {{ toast.message }}
-    </div>
   </div>
 
   <!-- Delete Confirmation Modal -->
   <div v-if="showDeleteModal" class="delete-overlay" @click.self="cancelDelete">
     <div class="delete-modal">
       <div class="delete-icon-wrapper">
-        <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="#e74c3c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="#dc2626" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <polyline points="3 6 5 6 21 6"></polyline>
           <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
           <line x1="10" y1="11" x2="10" y2="17"></line>

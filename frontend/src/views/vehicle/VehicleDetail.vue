@@ -1,6 +1,7 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ratingApi, shopApi, vehicleApi } from '@/services/api'
 import { haversineDistanceKm, getUserSavedLocation } from '@/utils/shopLocation'
 import UserNavbar from '@/components/UserNavbar.vue'
@@ -9,6 +10,49 @@ import MobileCustomerLayout from '@/components/MobileCustomerLayout.vue'
 
 const route = useRoute()
 const router = useRouter()
+const { t, locale } = useI18n()
+
+// Neutral local placeholder (no hot-linked stock photos)
+const PLACEHOLDER_IMAGE =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"><rect width="400" height="300" fill="#f1f5f9"/><g fill="none" stroke="#94a3b8" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"><circle cx="130" cy="190" r="38"/><circle cx="270" cy="190" r="38"/><path d="M130 190l45-70h50l45 70M175 120h-25M225 120l20-25h25"/></g></svg>'
+  )
+const onImageError = (event) => {
+  if (event?.target && event.target.src !== PLACEHOLDER_IMAGE) event.target.src = PLACEHOLDER_IMAGE
+}
+
+// Local (Cambodia) calendar date as YYYY-MM-DD; toISOString() would shift to UTC.
+const toLocalYmd = (date) => {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+const parseYmd = (value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return null
+  const [y, m, d] = String(value).split('-').map(Number)
+  return new Date(y, m - 1, d)
+}
+const addDaysYmd = (ymd, n) => {
+  const date = parseYmd(ymd) || new Date()
+  date.setDate(date.getDate() + n)
+  return toLocalYmd(date)
+}
+
+const vehicleStatusLabel = (status) => {
+  const key = String(status || 'available').toLowerCase()
+  const map = {
+    available: 'vehicleStatusAvailable',
+    active: 'vehicleStatusAvailable',
+    rented: 'vehicleStatusRented',
+    booked: 'vehicleStatusRented',
+    maintenance: 'vehicleStatusMaintenance',
+    inactive: 'vehicleStatusUnavailable',
+    unavailable: 'vehicleStatusUnavailable'
+  }
+  return map[key] ? t(map[key]) : String(status)
+}
 
 const vehicle = ref(null)
 const shop = ref(null)
@@ -18,7 +62,7 @@ const error = ref(null)
 const selectedImageIdx = ref(0)
 const pickupDate = ref('')
 const dropoffDate = ref('')
-const includeInsurance = ref(true)
+const includeInsurance = ref(false)
 
 // ── Helpers ──
 
@@ -57,7 +101,7 @@ const getVehicleImages = () => {
     } catch { /* ignore */ }
   }
   if (!urls.length) {
-    urls.push('https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?q=80&w=800')
+    urls.push(PLACEHOLDER_IMAGE)
   }
   return urls
 }
@@ -65,21 +109,23 @@ const getVehicleImages = () => {
 const images = computed(() => getVehicleImages())
 const mainImage = computed(() => images.value[selectedImageIdx.value] || images.value[0] || '')
 
-const minDate = computed(() => new Date().toISOString().split('T')[0])
+const minDate = computed(() => toLocalYmd(new Date()))
 
 const days = computed(() => {
-  if (!pickupDate.value || !dropoffDate.value) return 0
-  const s = new Date(pickupDate.value)
-  const e = new Date(dropoffDate.value)
-  const diff = Math.ceil((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24))
+  const s = parseYmd(pickupDate.value)
+  const e = parseYmd(dropoffDate.value)
+  if (!s || !e) return 0
+  const diff = Math.round((e.getTime() - s.getTime()) / 86400000)
   return diff > 0 ? diff : 0
 })
 
-const dailyRate = computed(() => Number(vehicle.value?.price_per_day || vehicle.value?.price || 0))
+// Same maths as checkout and the server: daily rate × days, flat insurance (opt-in) and taxes.
+const dailyRate = computed(() => Number(vehicle.value?.price_per_day ?? vehicle.value?.price ?? 0))
 const subtotal = computed(() => days.value * dailyRate.value)
-const insuranceFee = computed(() => Number(vehicle.value?.insurance_fee || 5))
-const insurance = computed(() => includeInsurance.value ? insuranceFee.value : 0)
-const totalAmount = computed(() => subtotal.value + insurance.value)
+const insuranceFee = computed(() => Number(vehicle.value?.insurance_fee ?? 0) || 0)
+const insurance = computed(() => (includeInsurance.value && insuranceFee.value > 0 ? insuranceFee.value : 0))
+const taxes = computed(() => Number(vehicle.value?.taxes_fee ?? 0) || 0)
+const totalAmount = computed(() => subtotal.value + insurance.value + taxes.value)
 
 const shopRating = computed(() => {
   if (!shop.value) return null
@@ -110,9 +156,9 @@ const shopDistanceText = computed(() => {
   const ul = userLocation.value
   if (!ul) return ''
   const km = haversineDistanceKm(ul.lat, ul.lng, lat, lng)
-  if (km < 1) return `${Math.round(km * 1000)} m away`
-  if (km < 10) return `${km.toFixed(1)} km away`
-  return `${Math.round(km)} km away`
+  if (km < 1) return t('distanceAway', { distance: `${Math.round(km * 1000)} m` })
+  if (km < 10) return t('distanceAway', { distance: `${km.toFixed(1)} km` })
+  return t('distanceAway', { distance: `${Math.round(km)} km` })
 })
 
 // ── Map URL ──
@@ -149,26 +195,22 @@ const googleMapsUrl = computed(() => {
 const selectImage = (idx) => { selectedImageIdx.value = idx }
 
 const bookNow = () => {
-  if (!pickupDate.value || !dropoffDate.value) {
-    // Auto-select dates if not chosen
-    const today = new Date()
-    const tom = new Date(today)
-    tom.setDate(tom.getDate() + 1)
-    pickupDate.value = today.toISOString().split('T')[0]
-    dropoffDate.value = tom.toISOString().split('T')[0]
+  if (days.value <= 0 || !pickupDate.value || pickupDate.value < minDate.value) {
+    pickupDate.value = minDate.value
+    dropoffDate.value = addDaysYmd(minDate.value, 1)
   }
-  // Navigate to booking page with all params
-  const params = {
-    id: route.params.id,
+  const query = {
     startDate: pickupDate.value,
     endDate: dropoffDate.value,
-    includeInsurance: includeInsurance.value ? '1' : '0',
-    insuranceFee: String(insuranceFee.value)
+    includeInsurance: insurance.value > 0 ? '1' : '0'
   }
-  router.push({ name: 'booking', params: { id: route.params.id }, query: params })
+  router.push({ name: 'booking', params: { id: route.params.id }, query })
 }
 
-const goBack = () => router.back()
+const goBack = () => {
+  if (window.history.length > 1) router.back()
+  else router.push('/view_shop')
+}
 
 // ── Related Vehicles ──
 
@@ -179,21 +221,21 @@ const loadRelatedVehicles = async (shopId, excludeId) => {
   if (!shopId) return
   relatedLoading.value = true
   try {
-    const resp = await vehicleApi.getAll()
+    const resp = await vehicleApi.getAll({ shop_id: shopId, per_page: 50 })
     const all = resp?.data?.data || resp?.data || []
-    relatedVehicles.value = all
+    relatedVehicles.value = (Array.isArray(all) ? all : [])
       .filter(v => Number(v.shop_id) === Number(shopId) && Number(v.id) !== Number(excludeId))
       .slice(0, 8)
       .map(v => ({
         id: v.id,
-        name: v.name || `${v.brand || ''} ${v.model || ''}`.trim() || 'Vehicle',
+        name: v.name || `${v.brand || ''} ${v.model || ''}`.trim() || t('vehicle2'),
         type: v.type || '',
-        price: Number(v.price_per_day || v.price || 0),
-        image: resolveImage(v.image_url_full || v.image_url || ''),
-        status: v.status || 'Available'
+        price: Number(v.price_per_day ?? v.price ?? 0),
+        image: resolveImage(v.image_url_full || v.image_url || '') || PLACEHOLDER_IMAGE,
+        status: v.status || 'available'
       }))
-  } catch (e) {
-    console.warn('Failed to load related vehicles:', e)
+  } catch {
+    relatedVehicles.value = []
   } finally {
     relatedLoading.value = false
   }
@@ -218,12 +260,15 @@ const ratingDistribution = computed(() => {
 const formatDate = (dateStr) => {
   if (!dateStr) return ''
   try {
-    return new Date(dateStr).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+    return new Date(dateStr).toLocaleDateString(locale.value === 'kh' ? 'km-KH' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric' })
   } catch { return dateStr }
 }
 
 const loadRatings = async (vehicleId) => {
   ratingsLoading.value = true
+  ratings.value = []
+  avgRating.value = 0
+  totalRatings.value = 0
   try {
     const resp = await ratingApi.getVehicleSummary(vehicleId)
     const data = resp?.data || []
@@ -233,8 +278,8 @@ const loadRatings = async (vehicleId) => {
       totalRatings.value = Number(summary.total_ratings || 0)
       ratings.value = (summary.ratings || []).slice(0, 20)
     }
-  } catch (e) {
-    console.warn('Failed to load ratings:', e)
+  } catch {
+    // Reviews are optional; the empty state is shown.
   } finally {
     ratingsLoading.value = false
   }
@@ -242,66 +287,85 @@ const loadRatings = async (vehicleId) => {
 
 // ── Load Data ──
 
-onMounted(async () => {
+const loadPage = async () => {
   const vehicleId = Number(route.params.id)
+  loading.value = true
+  error.value = null
+  vehicle.value = null
+  shop.value = null
+  selectedImageIdx.value = 0
+  relatedVehicles.value = []
+
   if (!vehicleId || !Number.isFinite(vehicleId)) {
-    error.value = 'Invalid vehicle ID'
+    error.value = t('vehicleNotFound')
     loading.value = false
     return
   }
 
   try {
-    // Fetch vehicle
     const vResp = await vehicleApi.getById(vehicleId)
     const vData = vResp?.data?.data || vResp?.data || null
-    if (!vData) throw new Error('Vehicle not found')
+    if (!vData || !vData.id) {
+      error.value = t('vehicleNotFound')
+      return
+    }
     vehicle.value = vData
 
-    // Fetch shop data
     const shopId = Number(vData.shop_id || vData.shop?.id)
     if (shopId) {
       try {
         const sResp = await shopApi.getById(shopId)
         shop.value = sResp?.data?.data || sResp?.data || null
       } catch {
-        // fallback: try to find shop from list
-        try {
-          const allResp = await shopApi.getAll()
-          const allShops = allResp?.data?.data || allResp?.data || []
-          shop.value = allShops.find(s => Number(s.id) === shopId) || null
-        } catch { /* ignore */ }
+        shop.value = vData.shop || null
       }
     }
 
-    // Init dates
-    const today = new Date()
-    const tom = new Date(today)
-    tom.setDate(tom.getDate() + 1)
-    pickupDate.value = today.toISOString().split('T')[0]
-    dropoffDate.value = tom.toISOString().split('T')[0]
+    // Default dates: today → tomorrow (local time)
+    if (!pickupDate.value || pickupDate.value < minDate.value) {
+      pickupDate.value = minDate.value
+    }
+    if (!dropoffDate.value || dropoffDate.value <= pickupDate.value) {
+      dropoffDate.value = addDaysYmd(pickupDate.value, 1)
+    }
 
-    // Load ratings
     loadRatings(vehicleId)
-
-    // Load related vehicles from same shop
     loadRelatedVehicles(shopId, vehicleId)
   } catch (e) {
-    console.error('Failed to load vehicle:', e)
-    error.value = e?.response?.data?.message || e.message || 'Failed to load vehicle details'
+    const status = e?.response?.status
+    if (status === 404) error.value = t('vehicleNotFound')
+    else if (!e?.response) error.value = t('errorNetwork')
+    else error.value = t('checkoutLoadError')
   } finally {
     loading.value = false
   }
-})
+}
+
+const openRelated = (id) => {
+  router.push({ name: 'vehicle-detail', params: { id: String(id) } })
+}
+
+// Reload when navigating between vehicles (same component instance is reused).
+watch(
+  () => route.params.id,
+  (id, oldId) => {
+    if (!id) return
+    if (oldId !== undefined) window.scrollTo({ top: 0, behavior: 'smooth' })
+    loadPage()
+  },
+  { immediate: true }
+)
 </script>
 
 <template>
   <MobileCustomerLayout :show-back="false" :show-fab="false">
+    <UserNavbar :show-back-button="false" :show-fallback-message="false" />
     <div class="vehicle-detail-page">
 
       <!-- ── Back Button Bar (visible on all screens) ── -->
       <div class="detail-back-bar">
-        <button class="btn-back" @click="goBack">
-          <i class="fa-solid fa-arrow-left"></i>
+        <button class="btn-back" type="button" @click="goBack">
+          <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
           <span>{{ $t('back') }}</span>
         </button>
       </div>
@@ -314,9 +378,12 @@ onMounted(async () => {
 
       <!-- ── Error ── -->
       <div v-else-if="error" class="state-box error-state">
-        <i class="fa-solid fa-triangle-exclamation"></i>
+        <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
         <p>{{ error }}</p>
-        <button class="btn-primary" @click="goBack">{{ $t('goBack') }}</button>
+        <div class="state-actions">
+          <button class="btn-primary" type="button" @click="loadPage">{{ $t('retry') }}</button>
+          <button class="btn-back" type="button" @click="goBack">{{ $t('goBack') }}</button>
+        </div>
       </div>
 
       <!-- ── Main Content ── -->
@@ -326,9 +393,9 @@ onMounted(async () => {
           <div class="detail-left">
             <!-- Main Image -->
             <div class="main-image-wrap">
-              <img :src="mainImage" :alt="vehicle.name || 'Vehicle'" class="main-image" />
-              <span class="vehicle-status-badge" :class="'status-' + String(vehicle.status || '').toLowerCase()">
-                {{ vehicle.status || 'Available' }}
+              <img :src="mainImage" :alt="vehicle.name || $t('vehicle2')" class="main-image" @error="onImageError" />
+              <span class="vehicle-status-badge" :class="'status-' + String(vehicle.status || 'available').toLowerCase()">
+                {{ vehicleStatusLabel(vehicle.status) }}
               </span>
             </div>
 
@@ -339,9 +406,11 @@ onMounted(async () => {
                 :key="idx"
                 class="thumb-btn"
                 :class="{ active: idx === selectedImageIdx }"
+                type="button"
+                :aria-label="$t('photoN', { n: idx + 1 })"
                 @click="selectImage(idx)"
               >
-                <img :src="img" :alt="'Photo ' + (idx + 1)" />
+                <img :src="img" alt="" @error="onImageError" />
               </button>
             </div>
 
@@ -349,7 +418,7 @@ onMounted(async () => {
             <div v-if="mapEmbedUrl" class="map-card">
               <div class="map-card-header">
                 <i class="fa-solid fa-location-dot"></i>
-                <span>{{ shop?.name || 'Shop Location' }}</span>
+                <span>{{ shop?.name || $t('shopLocation') }}</span>
               </div>
               <div class="map-embed-wrap">
                 <iframe
@@ -359,7 +428,7 @@ onMounted(async () => {
                   style="border: 0; border-radius: 12px;"
                   loading="lazy"
                   referrerpolicy="no-referrer-when-downgrade"
-                  title="Shop location map"
+:title="$t('shopLocation')"
                 ></iframe>
               </div>
               <a v-if="googleMapsUrl" :href="googleMapsUrl" target="_blank" rel="noopener" class="map-directions-link">
@@ -371,7 +440,7 @@ onMounted(async () => {
           <div class="detail-right">
             <!-- Vehicle Info -->
             <div class="vehicle-head">
-              <h1 class="vehicle-title">{{ vehicle.name || `${vehicle.brand || ''} ${vehicle.model || ''}` }}</h1>
+              <h1 class="vehicle-title">{{ vehicle.name || [vehicle.brand, vehicle.model].filter(Boolean).join(' ') }}</h1>
               <div class="vehicle-meta-tags">
                 <span v-if="vehicle.type" class="meta-tag">{{ vehicle.type }}</span>
                 <span v-if="vehicle.brand" class="meta-tag">{{ vehicle.brand }}</span>
@@ -421,16 +490,18 @@ onMounted(async () => {
                     target="_blank"
                     rel="noopener"
                     class="contact-btn whatsapp-btn"
-                    title="Chat on WhatsApp"
+                    :title="$t('chatOnWhatsApp')"
+                    :aria-label="$t('chatOnWhatsApp')"
                   >
-                    <i class="fa-brands fa-whatsapp"></i>
+                    <i class="fa-brands fa-whatsapp" aria-hidden="true"></i>
                   </a>
                   <a
                     :href="`tel:${shop.phone}`"
                     class="contact-btn phone-btn"
-                    title="Call shop"
+                    :title="$t('callShop')"
+                    :aria-label="$t('callShop')"
                   >
-                    <i class="fa-solid fa-phone"></i>
+                    <i class="fa-solid fa-phone" aria-hidden="true"></i>
                   </a>
                 </div>
               </div>
@@ -458,30 +529,34 @@ onMounted(async () => {
                   <input
                     type="date"
                     v-model="dropoffDate"
-                    :min="pickupDate || minDate"
+                    :min="addDaysYmd(pickupDate || minDate, 1)"
                     class="date-input"
                   />
                 </div>
               </div>
 
-              <!-- Insurance Toggle -->
-              <label class="insurance-toggle">
+              <!-- Insurance Toggle (only when the shop offers insurance) -->
+              <label v-if="insuranceFee > 0" class="insurance-toggle">
                 <input type="checkbox" v-model="includeInsurance" />
                 <span class="toggle-track">
                   <span class="toggle-thumb"></span>
                 </span>
-                <span class="toggle-label">Include Insurance (${{ insuranceFee }}/day)</span>
+                <span class="toggle-label">{{ $t('insurancePerBooking') }} (+${{ insuranceFee.toFixed(2) }})</span>
               </label>
 
               <!-- Price Breakdown -->
               <div v-if="days > 0" class="price-breakdown">
                 <div class="breakdown-row">
-                  <span>${{ dailyRate }} x {{ days }} day{{ days > 1 ? 's' : '' }}</span>
+                  <span>${{ dailyRate }} × {{ $t('dayCount', days) }}</span>
                   <span>${{ subtotal.toFixed(2) }}</span>
                 </div>
                 <div v-if="insurance > 0" class="breakdown-row">
                   <span>{{ $t('insurance3') }}</span>
                   <span>${{ insurance.toFixed(2) }}</span>
+                </div>
+                <div v-if="taxes > 0" class="breakdown-row">
+                  <span>{{ $t('taxesFee') }}</span>
+                  <span>${{ taxes.toFixed(2) }}</span>
                 </div>
                 <div class="breakdown-row total-row">
                   <span>{{ $t('total3') }}</span>
@@ -492,9 +567,9 @@ onMounted(async () => {
 
               <!-- CTA Buttons -->
               <div class="cta-buttons">
-                <button class="btn-book-now" @click="bookNow">
-                  <i class="fa-solid fa-calendar-check"></i>
-                  Book Now — ${{ totalAmount.toFixed(2) }}
+                <button class="btn-book-now" type="button" @click="bookNow">
+                  <i class="fa-solid fa-calendar-check" aria-hidden="true"></i>
+                  {{ $t('bookNowWithPrice', { price: totalAmount.toFixed(2) }) }}
                 </button>
               </div>
             </div>
@@ -507,7 +582,7 @@ onMounted(async () => {
               </div>
               <div v-if="vehicle.total_vehicles" class="spec-item">
                 <span class="spec-label">{{ $t('available') }}</span>
-                <span class="spec-value">{{ vehicle.total_vehicles }} unit{{ vehicle.total_vehicles > 1 ? 's' : '' }}</span>
+                <span class="spec-value">{{ $t('unitCount', Number(vehicle.total_vehicles)) }}</span>
               </div>
               <div v-if="vehicle.rider_details" class="spec-item">
                 <span class="spec-label">{{ $t('riders') }}</span>
@@ -529,9 +604,9 @@ onMounted(async () => {
             <div class="reviews-section">
               <div class="reviews-header">
                 <h3>
-                  <i class="fa-solid fa-star" style="color: #f59e0b;"></i>{{ $t('reviews') }}</h3>
+                  <i class="fa-solid fa-star star-filled" aria-hidden="true"></i>{{ $t('reviews') }}</h3>
                 <span v-if="!ratingsLoading && totalRatings > 0" class="reviews-summary-badge">
-                  {{ avgRating.toFixed(1) }} · {{ totalRatings }} review{{ totalRatings > 1 ? 's' : '' }}
+                  {{ avgRating.toFixed(1) }} · {{ $t('reviewCount', totalRatings) }}
                 </span>
               </div>
 
@@ -575,10 +650,10 @@ onMounted(async () => {
                   </div>
                   <div class="review-body">
                     <div class="review-top">
-                      <strong class="review-author">{{ review.user_name || 'Anonymous' }}</strong>
+                      <strong class="review-author">{{ review.user_name || $t('anonymous') }}</strong>
                       <span class="review-date">{{ formatDate(review.created_at) }}</span>
                     </div>
-                    <div class="review-stars">
+                    <div class="review-stars" :aria-label="$t('ratedNOutOf5', { n: Math.round(Number(review.rating)) })">
                       <i
                         v-for="s in 5"
                         :key="s"
@@ -612,20 +687,21 @@ onMounted(async () => {
         </template>
         <template v-else-if="relatedVehicles.length > 0">
           <div class="related-header">
-            <h3>More from {{ shop?.name || 'this shop' }}</h3>
-            <span class="related-count">{{ relatedVehicles.length }} vehicle{{ relatedVehicles.length > 1 ? 's' : '' }}</span>
+            <h3>{{ shop?.name ? $t('moreFromShopName', { shop: shop.name }) : $t('moreFromShop') }}</h3>
+            <span class="related-count">{{ $t('vehicleCount', relatedVehicles.length) }}</span>
           </div>
           <div class="related-scroll">
-            <div
+            <button
               v-for="rv in relatedVehicles"
               :key="rv.id"
+              type="button"
               class="related-card"
-              @click="router.push({ name: 'vehicle-detail', params: { id: String(rv.id) } })"
+              @click="openRelated(rv.id)"
             >
               <div class="related-card-img">
-                <img :src="rv.image" :alt="rv.name" @error="e => e.target.src = 'https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?q=80&w=400'" />
+                <img :src="rv.image" :alt="rv.name" @error="onImageError" />
                 <span class="related-card-status" :class="'status-' + String(rv.status).toLowerCase()">
-                  {{ rv.status }}
+                  {{ vehicleStatusLabel(rv.status) }}
                 </span>
               </div>
               <div class="related-card-body">
@@ -633,10 +709,10 @@ onMounted(async () => {
                 <span v-if="rv.type" class="related-card-type">{{ rv.type }}</span>
                 <div class="related-card-price">
                   <span class="related-price-value">${{ rv.price }}</span>
-                  <span class="related-price-unit">/day</span>
+                  <span class="related-price-unit">{{ $t('perDayShort') }}</span>
                 </div>
               </div>
-            </div>
+            </button>
           </div>
         </template>
       </div>
@@ -672,6 +748,12 @@ onMounted(async () => {
   animation: spin 0.7s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+.state-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
 .btn-primary {
   padding: 10px 24px;
   border: none;
@@ -1452,6 +1534,11 @@ onMounted(async () => {
   min-width: 200px;
   max-width: 220px;
   flex-shrink: 0;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  display: block;
   scroll-snap-align: start;
   background: #fff;
   border: 1px solid #e2e8f0;

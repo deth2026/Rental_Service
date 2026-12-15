@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { categoryApi } from '../../services/api.js'
 import { useToast } from '../../composables/useToast.js'
 import ConfirmModal from '../../components/ConfirmModal.vue'
@@ -8,7 +9,9 @@ import ConfirmModal from '../../components/ConfirmModal.vue'
 const toast = useToast()
 const route = useRoute()
 
+const { t } = useI18n()
 const loading = ref(false)
+const loadError = ref('')
 const items = ref([])
 
 const page = ref(1)
@@ -28,12 +31,16 @@ const query = computed(() => String(route.query.q || '').trim().toLowerCase())
 
 const load = async () => {
   loading.value = true
+  loadError.value = ''
   try {
     const { data } = await categoryApi.getAll()
-    const payload = data?.data?.data || data?.data || data
-    items.value = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : []
+    // Accept a plain array, a paginator ({ data: [...] }) or a wrapped paginator ({ data: { data: [...] } }).
+    if (Array.isArray(data)) items.value = data
+    else if (Array.isArray(data?.data)) items.value = data.data
+    else if (Array.isArray(data?.data?.data)) items.value = data.data.data
+    else items.value = []
   } catch (err) {
-    toast.error(err?.response?.data?.message || err?.message || 'Failed to load categories.')
+    loadError.value = err?.response?.data?.message || err?.message || t('adminPanel.categories.loadFailed')
     items.value = []
   } finally {
     loading.value = false
@@ -120,7 +127,11 @@ const deleteMessage = computed(() => {
 
 const confirmDelete = async () => {
   const c = deleteTarget.value
-  if (!c?.id) return
+  if (!c?.id) {
+    showDeleteConfirm.value = false
+    deleteTarget.value = null
+    return
+  }
   try {
     await categoryApi.delete(c.id)
     toast.success('Category deleted.')
@@ -158,7 +169,12 @@ onMounted(load)
         </div>
       </div>
 
-      <div v-if="loading" class="muted">{{ $t('loading') }}</div>
+      <div v-if="loadError" class="admin-state-banner" role="alert">
+        <span>{{ $t('adminPanel.common.loadFailed', { error: loadError }) }}</span>
+        <button type="button" class="btn btn-ghost" :disabled="loading" @click="load">{{ $t('adminPanel.common.retry') }}</button>
+      </div>
+
+      <div v-if="loading" class="admin-state-loading">{{ $t('adminPanel.common.loading') }}</div>
       <div v-else class="table-wrap">
         <table class="data-table">
           <thead>
@@ -179,10 +195,13 @@ onMounted(load)
               </td>
               <td><span :class="String(c.status || 'active').toLowerCase() === 'active' ? 'badge badge-green' : 'badge badge-red'">{{ String(c.status || 'active').toUpperCase() }}</span></td>
               <td class="actions">
-                <button type="button" class="icon-action" title="View" @click="openView(c)"><i class="fa-regular fa-eye"></i></button>
-                <button type="button" class="icon-action" title="Edit" @click="openEdit(c)"><i class="fa-regular fa-pen-to-square"></i></button>
-                <button type="button" class="icon-action" title="Delete" @click="requestDelete(c)"><i class="fa-regular fa-trash-can"></i></button>
+                <button type="button" class="icon-action" :title="$t('view')" :aria-label="$t('view')" @click="openView(c)"><i class="fa-regular fa-eye" aria-hidden="true"></i></button>
+                <button type="button" class="icon-action" :title="$t('edit')" :aria-label="$t('edit')" @click="openEdit(c)"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></button>
+                <button type="button" class="icon-action" :title="$t('delete')" :aria-label="$t('delete')" @click="requestDelete(c)"><i class="fa-regular fa-trash-can" aria-hidden="true"></i></button>
               </td>
+            </tr>
+            <tr v-if="!paged.length">
+              <td colspan="3" class="table-empty">{{ $t('adminPanel.categories.empty') }}</td>
             </tr>
           </tbody>
         </table>
@@ -190,12 +209,12 @@ onMounted(load)
 
       <div class="table-footer">
         <div class="muted">
-          SHOWING {{ (page - 1) * perPage + 1 }} TO {{ Math.min(page * perPage, filtered.length) }} OF {{ filtered.length }} CATEGORIES
+          SHOWING {{ filtered.length ? (page - 1) * perPage + 1 : 0 }} TO {{ Math.min(page * perPage, filtered.length) }} OF {{ filtered.length }} CATEGORIES
         </div>
         <div class="pager">
-          <button type="button" class="pager-btn" :disabled="page === 1" @click="page -= 1">‹</button>
-          <button type="button" class="pager-btn is-active">{{ page }}</button>
-          <button type="button" class="pager-btn" :disabled="page === totalPages" @click="page += 1">›</button>
+          <button type="button" class="pager-btn" :disabled="page === 1" :aria-label="$t('adminPanel.common.prevPage')" @click="page -= 1">‹</button>
+          <button type="button" class="pager-btn is-active" aria-current="page">{{ page }}</button>
+          <button type="button" class="pager-btn" :disabled="page === totalPages" :aria-label="$t('adminPanel.common.nextPage')" @click="page += 1">›</button>
         </div>
       </div>
     </section>
@@ -207,7 +226,7 @@ onMounted(load)
             <div class="modal-title">{{ showEdit ? 'Edit Category' : 'Create Category' }}</div>
             <div class="modal-sub">{{ $t('nameAndOptionalDescription') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeModals"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeModals"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
 
         <div class="modal-body form-grid">
@@ -244,7 +263,7 @@ onMounted(load)
             <div class="modal-title">{{ $t('categoryDetails') }}</div>
             <div class="modal-sub">{{ $t('readOnlyView') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="showView = false"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="showView = false"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
         <div class="modal-body category-details-grid">
           <div class="detail-card">
@@ -297,7 +316,7 @@ onMounted(load)
 .detail-card {
   border-radius: 12px;
   border: 1px solid var(--mp-border);
-  background: #f9fafb;
+  background: #f8fafc;
   padding: 14px;
 }
 

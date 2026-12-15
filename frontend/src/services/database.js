@@ -236,7 +236,18 @@ export const userService = {
   },
 
   async logout() {
-    await delay(50)
+    // Revoke the token on the server; ignore failures (expired token, offline, …).
+    const token = localStorage.getItem('auth_token') || localStorage.getItem('token')
+    if (token) {
+      try {
+        await fetch(`${API_BASE}/auth/logout`, {
+          method: 'POST',
+          headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+        })
+      } catch {
+        // ignore
+      }
+    }
     localStorage.removeItem(CURRENT_USER_KEY)
     localStorage.removeItem('auth_token')
     localStorage.removeItem('token')

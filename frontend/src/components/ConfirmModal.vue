@@ -3,16 +3,16 @@
     <div class="confirm-card" :class="`confirm-card--${variant}`">
       <div class="confirm-icon" aria-hidden="true">
         <div class="confirm-icon__circle">
-          <i class="fa-solid fa-trash"></i>
+          <i :class="iconClass"></i>
         </div>
       </div>
       <h3 class="confirm-title">{{ title }}</h3>
       <p class="confirm-message">{{ message }}</p>
       <span v-if="subtitle" class="confirm-pill">{{ subtitle }}</span>
-      <p class="confirm-note">{{ friendlyNote }}</p>
+      <p v-if="friendlyNote" class="confirm-note">{{ friendlyNote }}</p>
       <div class="confirm-actions">
         <button type="button" class="confirm-btn confirm-btn--ghost" @click="onCancel">{{ cancelText }}</button>
-        <button type="button" class="confirm-btn confirm-btn--danger" @click="onConfirm">{{ confirmText }}</button>
+        <button type="button" class="confirm-btn" :class="`confirm-btn--${tone}`" @click="onConfirm">{{ confirmText }}</button>
       </div>
     </div>
   </div>
@@ -57,6 +57,14 @@ const props = defineProps({
 })
 
 const friendlyNote = computed(() => props.helperText)
+
+// danger = destructive (red, trash) · warning = needs care (amber) · primary = normal confirmation (brand blue)
+const tone = computed(() => (['danger', 'warning', 'primary'].includes(props.variant) ? props.variant : 'danger'))
+const iconClass = computed(() => ({
+  danger: 'fa-solid fa-trash',
+  warning: 'fa-solid fa-triangle-exclamation',
+  primary: 'fa-solid fa-circle-question',
+}[tone.value]))
 
 const emit = defineEmits(['update:modelValue', 'confirm', 'cancel'])
 
@@ -167,6 +175,48 @@ const onConfirm = () => {
 
 .confirm-btn--ghost:hover {
   transform: translateY(-1px);
+}
+
+.confirm-card--primary .confirm-icon__circle {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.confirm-card--warning .confirm-icon__circle {
+  background: #fffbeb;
+  color: #d97706;
+}
+
+.confirm-card--primary .confirm-pill {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.confirm-card--warning .confirm-pill {
+  background: #fffbeb;
+  color: #b45309;
+}
+
+.confirm-btn--primary {
+  background: #2563eb;
+  color: #fff;
+  border-color: #2563eb;
+}
+
+.confirm-btn--primary:hover {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+.confirm-btn--warning {
+  background: #d97706;
+  color: #fff;
+  border-color: #d97706;
+}
+
+.confirm-btn--warning:hover {
+  background: #b45309;
+  border-color: #b45309;
 }
 
 .confirm-btn--danger {

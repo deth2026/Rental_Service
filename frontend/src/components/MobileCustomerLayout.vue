@@ -1,7 +1,9 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { userService } from '@/services/database.js'
+import ConfirmModal from '@/components/ConfirmModal.vue'
 
 const props = defineProps({
   title: {
@@ -25,25 +27,25 @@ const props = defineProps({
 const emit = defineEmits(['fab-click', 'back-click'])
 const router = useRouter()
 const route = useRoute()
+const { t } = useI18n()
 
 const bottomNavItems = [
-  { label: 'Home', icon: 'fa-solid fa-house', route: '/view_shop' },
-  { label: 'Bookings', icon: 'fa-solid fa-calendar-check', route: '/my-bookings' },
-  { label: 'Notifications', icon: 'fa-solid fa-bell', route: '/notifications' },
-  { label: 'Profile', icon: 'fa-solid fa-user', route: '/user/profile' }
+  { key: 'home', labelKey: 'navHome', icon: 'fa-solid fa-house', route: '/view_shop' },
+  { key: 'bookings', labelKey: 'navBookings', icon: 'fa-solid fa-calendar-check', route: '/my-bookings' },
+  { key: 'notifications', labelKey: 'navNotifications', icon: 'fa-solid fa-bell', route: '/notifications' },
+  { key: 'profile', labelKey: 'navProfile', icon: 'fa-solid fa-user', route: '/user/profile' }
 ]
 
 const activeNav = computed(() => {
   const path = route.path
-  if (path.startsWith('/view_shop')) return 'Home'
-  if (path.startsWith('/my-bookings')) return 'Bookings'
-  if (path.startsWith('/notifications')) return 'Notifications'
-  if (path.startsWith('/user/profile')) return 'Profile'
-  return 'Home'
+  if (path.startsWith('/my-bookings') || path.startsWith('/bookings')) return 'bookings'
+  if (path.startsWith('/notifications')) return 'notifications'
+  if (path.startsWith('/user/profile') || path.startsWith('/settings')) return 'profile'
+  return 'home'
 })
 
 const handleNavClick = (item) => {
-  router.push(item.route)
+  if (route.path !== item.route) router.push(item.route)
 }
 
 const handleBack = () => {
@@ -59,13 +61,10 @@ const handleFabClick = () => {
   emit('fab-click')
 }
 
-const currentUser = computed(() => userService.getCurrentUser())
+const showLogoutConfirm = ref(false)
 
 const handleLogout = async () => {
   await userService.logout()
-  localStorage.removeItem('auth_token')
-  localStorage.removeItem('token')
-  localStorage.removeItem('user')
   router.push('/login')
 }
 </script>
@@ -75,17 +74,24 @@ const handleLogout = async () => {
     <!-- Mobile Header -->
     <header class="mobile-header">
       <div class="mobile-header__content">
-        <button 
-          v-if="showBack" 
-          class="mobile-header__back" 
+        <button
+          v-if="showBack"
+          type="button"
+          class="mobile-header__back"
           @click="handleBack"
         >
-          <i class="fa-solid fa-arrow-left"></i>
+          <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
           <span>{{ $t('back') }}</span>
         </button>
         <h1 class="mobile-header__title">{{ title }}</h1>
-        <button class="mobile-header__logout" @click="handleLogout" title="Logout">
-          <i class="fa-solid fa-right-from-bracket"></i>
+        <button
+          type="button"
+          class="mobile-header__logout"
+          :title="$t('logout')"
+          :aria-label="$t('logout')"
+          @click="showLogoutConfirm = true"
+        >
+          <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
         </button>
       </div>
     </header>
@@ -94,29 +100,43 @@ const handleLogout = async () => {
     <slot></slot>
 
     <!-- Bottom Navigation Bar -->
-    <nav class="mobile-bottom-nav">
+    <nav class="mobile-bottom-nav" :aria-label="$t('navMain')">
       <ul class="mobile-bottom-nav__items">
-        <li 
-          v-for="item in bottomNavItems" 
-          :key="item.label"
-          class="mobile-bottom-nav__item"
-          :class="{ active: activeNav === item.label }"
-          @click="handleNavClick(item)"
-        >
-          <i :class="item.icon"></i>
-          <span>{{ item.label }}</span>
+        <li v-for="item in bottomNavItems" :key="item.key">
+          <button
+            type="button"
+            class="mobile-bottom-nav__item"
+            :class="{ active: activeNav === item.key }"
+            :aria-current="activeNav === item.key ? 'page' : undefined"
+            @click="handleNavClick(item)"
+          >
+            <i :class="item.icon" aria-hidden="true"></i>
+            <span>{{ $t(item.labelKey) }}</span>
+          </button>
         </li>
       </ul>
     </nav>
 
     <!-- Floating Action Button -->
-    <button 
-      v-if="showFab" 
+    <button
+      v-if="showFab"
+      type="button"
       class="mobile-fab"
       @click="handleFabClick"
     >
-      <i class="fa-solid fa-plus"></i>
+      <i class="fa-solid fa-plus" aria-hidden="true"></i>
     </button>
+
+    <ConfirmModal
+      v-model="showLogoutConfirm"
+      :title="t('logout')"
+      :message="t('logoutConfirmMessage')"
+      helper-text=""
+      variant="primary"
+      :cancel-text="t('cancel')"
+      :confirm-text="t('logout')"
+      @confirm="handleLogout"
+    />
   </div>
 </template>
 
@@ -203,6 +223,11 @@ const handleLogout = async () => {
   padding-bottom: env(safe-area-inset-bottom, 8px);
 }
 
+.mobile-bottom-nav__items > li {
+  flex: 1;
+  display: flex;
+}
+
 .mobile-bottom-nav__items {
   display: flex;
   justify-content: space-around;
@@ -224,6 +249,8 @@ const handleLogout = async () => {
   text-decoration: none;
   font-size: 11px;
   font-weight: 600;
+  font-family: inherit;
+  width: 100%;
   transition: all 0.2s ease;
   background: none;
   border: none;
@@ -283,6 +310,11 @@ const handleLogout = async () => {
 
 /* Show mobile elements on small screens */
 @media (max-width: 767px) {
+  /* Keep the last content (footer) clear of the fixed bottom bar */
+  .mobile-customer-layout {
+    padding-bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+  }
+
   .mobile-header {
     display: block;
   }

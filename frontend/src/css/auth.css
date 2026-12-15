@@ -7,7 +7,7 @@
 /* Left Side - Image/Branding */
 .auth-image-side {
   flex: 1;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -159,7 +159,7 @@
 
 .form-group input:focus,
 .role-select:focus {
-  border-color: #667eea;
+  border-color: #2563eb;
   outline: none;
   box-shadow: 0 0 0 4px rgba(102, 126, 234, 0.1);
 }
@@ -214,11 +214,11 @@
 .checkbox-label input[type="checkbox"] {
   width: 18px;
   height: 18px;
-  accent-color: #667eea;
+  accent-color: #2563eb;
 }
 
 .forgot-link {
-  color: #667eea;
+  color: #2563eb;
   text-decoration: none;
   font-weight: 500;
 }
@@ -229,7 +229,7 @@
 
 .auth-button {
   padding: 16px;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
   color: white;
   border: none;
   border-radius: 10px;
@@ -260,7 +260,7 @@
 .switch-button {
   background: none;
   border: none;
-  color: #667eea;
+  color: #2563eb;
   font-weight: 600;
   cursor: pointer;
   font-size: 15px;

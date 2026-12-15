@@ -52,6 +52,8 @@ class ShopController extends Controller
                 'img_url' => $shop->img_url,
                 'img_url_full' => $this->buildAbsoluteImageUrl($shop->img_url, $request),
                 'image' => $this->buildAbsoluteImageUrl($shop->img_url, $request),
+                'qr_img_url' => $shop->qr_img_url,
+                'qr_img_url_full' => $this->buildAbsoluteImageUrl($shop->qr_img_url, $request),
                 'latitude' => $shop->latitude,
                 'longitude' => $shop->longitude,
                 'rating' => $rating,
@@ -108,6 +110,20 @@ class ShopController extends Controller
 
         // The creator becomes the owner by default.
         $payload['owner_id'] = $request->user()?->id;
+
+        $creatorIsAdmin = strtolower((string) $request->user()?->role) === 'admin';
+        if (!$creatorIsAdmin) {
+            if (Shop::where('owner_id', $payload['owner_id'])->exists()) {
+                return response()->json(['message' => 'You already have a shop.'], 422);
+            }
+            // Shop approval status is managed by admins only.
+            unset($payload['status']);
+        }
+
+        $qrPath = $this->storeUploadedImage($request, 'qr_img_url', 'shops/qr');
+        if ($qrPath !== null) {
+            $payload['qr_img_url'] = $qrPath;
+        }
 
         // Handle image upload or URL
         if ($request->hasFile('img_url')) {
@@ -212,6 +228,8 @@ class ShopController extends Controller
             'img_url' => $shop->img_url,
             'img_url_full' => $this->buildAbsoluteImageUrl($shop->img_url, $request),
             'image' => $this->buildAbsoluteImageUrl($shop->img_url, $request),
+            'qr_img_url' => $shop->qr_img_url,
+            'qr_img_url_full' => $this->buildAbsoluteImageUrl($shop->qr_img_url, $request),
             'latitude' => $shop->latitude,
             'longitude' => $shop->longitude,
             'map_url' => $shop->map_url,
@@ -241,6 +259,8 @@ class ShopController extends Controller
             'img_url' => $shop->img_url,
             'img_url_full' => $this->buildAbsoluteImageUrl($shop->img_url, request()),
             'image' => $this->buildAbsoluteImageUrl($shop->img_url, request()),
+            'qr_img_url' => $shop->qr_img_url,
+            'qr_img_url_full' => $this->buildAbsoluteImageUrl($shop->qr_img_url, request()),
             'latitude' => $shop->latitude,
             'longitude' => $shop->longitude,
             'map_url' => $shop->map_url,
@@ -290,6 +310,21 @@ class ShopController extends Controller
             $request->validate(['img_url' => 'image|max:10240']);
         } elseif ($request->filled('img_url')) {
             $request->validate(['img_url' => 'string']);
+        }
+
+        if (!$isAdmin) {
+            unset($payload['status']);
+        }
+
+        if ($request->boolean('remove_qr')) {
+            $this->deleteStoredImage($shop->qr_img_url);
+            $payload['qr_img_url'] = null;
+        } else {
+            $qrPath = $this->storeUploadedImage($request, 'qr_img_url', 'shops/qr');
+            if ($qrPath !== null) {
+                $this->deleteStoredImage($shop->qr_img_url);
+                $payload['qr_img_url'] = $qrPath;
+            }
         }
 
         $shouldRemoveImage = $request->boolean('remove_img');
@@ -396,6 +431,8 @@ class ShopController extends Controller
             'img_url' => $fresh->img_url,
             'img_url_full' => $this->buildAbsoluteImageUrl($fresh->img_url, $request),
             'image' => $this->buildAbsoluteImageUrl($fresh->img_url, $request),
+            'qr_img_url' => $fresh->qr_img_url,
+            'qr_img_url_full' => $this->buildAbsoluteImageUrl($fresh->qr_img_url, $request),
             'latitude' => $fresh->latitude,
             'longitude' => $fresh->longitude,
             'map_url' => $fresh->map_url,
@@ -428,6 +465,43 @@ class ShopController extends Controller
         $shop->delete();
 
         return response()->json(['message' => 'Shop deleted successfully']);
+    }
+
+    /**
+     * Save an image sent as a file upload, a base64 data URL, or keep a plain URL.
+     * Returns the stored path/URL, or null when nothing usable was sent.
+     */
+    private function storeUploadedImage(Request $request, string $field, string $folder): ?string
+    {
+        if ($request->hasFile($field)) {
+            $request->validate([$field => 'image|max:5120']);
+            return $request->file($field)->store($folder, 'public');
+        }
+
+        $value = $request->input($field);
+        if (!is_string($value) || trim($value) === '') {
+            return null;
+        }
+
+        if (preg_match('/^data:image\/(png|jpe?g|webp|gif);base64,/i', $value, $matches)) {
+            $binary = base64_decode(substr($value, strpos($value, ',') + 1), true);
+            if ($binary === false || strlen($binary) > 5 * 1024 * 1024) {
+                return null;
+            }
+            $extension = strtolower($matches[1]) === 'jpeg' ? 'jpg' : strtolower($matches[1]);
+            $path = $folder . '/' . time() . '_' . uniqid() . '.' . $extension;
+            \Illuminate\Support\Facades\Storage::disk('public')->put($path, $binary);
+            return $path;
+        }
+
+        return filter_var($value, FILTER_VALIDATE_URL) ? $value : null;
+    }
+
+    private function deleteStoredImage(?string $path): void
+    {
+        if ($path && !filter_var($path, FILTER_VALIDATE_URL)) {
+            \Illuminate\Support\Facades\Storage::disk('public')->delete(ltrim($path, '/'));
+        }
     }
 
     /**

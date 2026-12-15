@@ -201,8 +201,10 @@ const toPayload = () => ({
   fuel: form.value.fuel || null,
   transmission: form.value.transmission || null,
   description: form.value.description || null,
-  image_url: form.value.image_url || null,
   shop_id: form.value.shop_id || null,
+  // Only send an image when a new file was chosen; re-sending the stored
+  // absolute URL on edit would overwrite the saved path.
+  ...(imageFile.value && imagePreview.value ? { image_url: imagePreview.value } : {}),
 })
 
 const submitCreate = async () => {
@@ -267,6 +269,8 @@ const confirmDelete = async () => {
   }
 }
 
+const reload = () => admin.load({ force: true }).catch(() => {})
+
 onMounted(async () => {
   await admin.load().catch(() => {})
 })
@@ -293,6 +297,11 @@ onMounted(async () => {
         </div>
       </div>
 
+
+      <div v-if="admin.loadError" class="admin-state-banner" role="alert">
+        <span>{{ $t('adminPanel.common.loadFailed', { error: admin.loadError }) }}</span>
+        <button type="button" class="btn btn-ghost" :disabled="admin.isLoading" @click="reload">{{ $t('adminPanel.common.retry') }}</button>
+      </div>
 
       <div class="table-wrap">
         <table class="data-table">
@@ -321,10 +330,16 @@ onMounted(async () => {
               <td class="num"><strong>${{ Number(v.price || 0).toFixed(0) }}</strong></td>
               <td><span :class="statusBadgeClass(v.status)">{{ v.status }}</span></td>
               <td class="actions">
-                <button type="button" class="icon-action" title="View" @click="openView(v)"><i class="fa-regular fa-eye"></i></button>
-                <button type="button" class="icon-action" title="Edit" @click="openEdit(v)"><i class="fa-regular fa-pen-to-square"></i></button>
-                <button type="button" class="icon-action" title="Delete" @click="requestDelete(v)"><i class="fa-regular fa-trash-can"></i></button>
+                <button type="button" class="icon-action" :title="$t('view')" :aria-label="$t('view')" @click="openView(v)"><i class="fa-regular fa-eye" aria-hidden="true"></i></button>
+                <button type="button" class="icon-action" :title="$t('edit')" :aria-label="$t('edit')" @click="openEdit(v)"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></button>
+                <button type="button" class="icon-action" :title="$t('delete')" :aria-label="$t('delete')" @click="requestDelete(v)"><i class="fa-regular fa-trash-can" aria-hidden="true"></i></button>
               </td>
+            </tr>
+            <tr v-if="admin.isLoading && !admin.hasLoaded">
+              <td colspan="5"><div class="admin-state-loading">{{ $t('adminPanel.common.loading') }}</div></td>
+            </tr>
+            <tr v-else-if="!pagedVehicles.length">
+              <td colspan="5" class="table-empty">{{ $t('adminPanel.vehicles.empty') }}</td>
             </tr>
           </tbody>
         </table>
@@ -332,13 +347,13 @@ onMounted(async () => {
 
       <div class="table-footer">
         <div class="muted">
-          SHOWING {{ (page - 1) * perPage + 1 }} TO {{ Math.min(page * perPage, filteredVehicles.length) }} OF
+          SHOWING {{ filteredVehicles.length ? (page - 1) * perPage + 1 : 0 }} TO {{ Math.min(page * perPage, filteredVehicles.length) }} OF
           {{ admin.formatted.fmtNumber(filteredVehicles.length) }} VEHICLES
         </div>
         <div class="pager">
-          <button type="button" class="pager-btn" :disabled="page === 1" @click="page -= 1">‹</button>
-          <button type="button" class="pager-btn is-active">{{ page }}</button>
-          <button type="button" class="pager-btn" :disabled="page === totalPages" @click="page += 1">›</button>
+          <button type="button" class="pager-btn" :disabled="page === 1" :aria-label="$t('adminPanel.common.prevPage')" @click="page -= 1">‹</button>
+          <button type="button" class="pager-btn is-active" aria-current="page">{{ page }}</button>
+          <button type="button" class="pager-btn" :disabled="page === totalPages" :aria-label="$t('adminPanel.common.nextPage')" @click="page += 1">›</button>
         </div>
       </div>
     </section>
@@ -350,7 +365,7 @@ onMounted(async () => {
             <div class="modal-title">{{ showEdit ? 'Edit Vehicle' : 'Create Vehicle' }}</div>
             <div class="modal-sub">{{ $t('updateVehicleInformationAndImage') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeModals"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeModals"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
 
 
@@ -382,9 +397,9 @@ onMounted(async () => {
           <label class="field">
             <span class="field-label">{{ $t('status') }}</span>
             <select v-model="form.status">
-              <option>{{ $t('available') }}</option>
-              <option>{{ $t('rented') }}</option>
-              <option>{{ $t('maintenance') }}</option>
+              <option value="Available">{{ $t('available') }}</option>
+              <option value="Rented">{{ $t('rented') }}</option>
+              <option value="Maintenance">{{ $t('maintenance') }}</option>
             </select>
           </label>
           <label class="field">
@@ -424,7 +439,7 @@ onMounted(async () => {
             <div class="modal-title">{{ $t('vehicleDetails') }}</div>
             <div class="modal-sub">{{ $t('readOnlyView') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="showView = false"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="showView = false"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
         <div class="modal-body">
           <div class="vehicle-details">
@@ -538,7 +553,7 @@ onMounted(async () => {
   display: flex;
   gap: 0.75rem;
   font-size: 0.85rem;
-  color: #6b7280;
+  color: #64748b;
   flex-wrap: wrap;
 }
 
@@ -570,7 +585,7 @@ onMounted(async () => {
 .detail-value {
   font-size: 1rem;
   font-weight: 600;
-  color: #111827;
+  color: #0f172a;
 }
 
 .detail-row.span-2 {

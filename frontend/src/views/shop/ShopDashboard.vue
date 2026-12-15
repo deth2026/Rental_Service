@@ -76,9 +76,7 @@
         <div class="stat-card">
           <div class="stat-icon stat-icon--purple">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="22" height="22">
-              <path d="M12 3 5 6v6c0 4.8 3 7.8 7 9 4-1.2 7-4.2 7-9V6z"/>
-              <path d="M12 9v4"/>
-              <circle cx="12" cy="16.5" r=".9"/>
+              <path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2-4.5-4.4 6.2-.9z"/>
             </svg>
           </div>
           <div class="stat-value">{{ averageRating }}</div>
@@ -89,7 +87,7 @@
       <!-- Big Action Cards -->
       <h3 class="section-title">{{ $t('quickActions') }}</h3>
       <div class="action-cards">
-        <button type="button" class="action-card" @click="$emit('navigate', 'vehicles')">
+        <button type="button" class="action-card" @click="$emit('add-vehicle')">
           <span class="action-card-icon action-card-icon--blue">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="28" height="28">
               <circle cx="6.5" cy="17.5" r="3.5"/>
@@ -169,12 +167,12 @@ const props = defineProps({
   totalBookings: { type: Number, default: 0 },
   totalEarnings: { type: Number, default: 0 },
   totalVehicles: { type: Number, default: 0 },
-  averageRating: { type: [String, Number], default: '-' },
+  averageRating: { type: [String, Number], default: '—' },
   isLoading: Boolean,
   recentActivity: { type: Array, default: () => [] }
 })
 
-defineEmits(['create-shop', 'navigate'])
+defineEmits(['create-shop', 'add-vehicle', 'navigate'])
 
 const formatCurrency = (value) => {
   const number = Number(value || 0)
@@ -213,7 +211,7 @@ const formatCurrency = (value) => {
   left: 0;
   right: 0;
   height: 4px;
-  background: linear-gradient(90deg, #2563eb, #3b82f6);
+  background: linear-gradient(90deg, #2563eb, #2563eb);
 }
 
 .onboarding-main {
@@ -342,7 +340,7 @@ const formatCurrency = (value) => {
 
 .step-label {
   font-size: 0.8rem;
-  color: #374151;
+  color: #334155;
   font-weight: 600;
   text-align: center;
   line-height: 1.4;
@@ -397,8 +395,8 @@ const formatCurrency = (value) => {
 
 .stat-icon--blue { background: #eff6ff; color: #2563eb; }
 .stat-icon--green { background: #f0fdf4; color: #16a34a; }
-.stat-icon--orange { background: #fff7ed; color: #ea580c; }
-.stat-icon--purple { background: #f5f3ff; color: #7c3aed; }
+.stat-icon--orange { background: #fffbeb; color: #d97706; }
+.stat-icon--purple { background: #eff6ff; color: #2563eb; }
 
 .stat-value {
   font-size: 1.15rem;
@@ -469,8 +467,8 @@ const formatCurrency = (value) => {
 
 .action-card-icon--blue { background: #eff6ff; color: #2563eb; }
 .action-card-icon--green { background: #f0fdf4; color: #16a34a; }
-.action-card-icon--orange { background: #fff7ed; color: #ea580c; }
-.action-card-icon--purple { background: #f5f3ff; color: #7c3aed; }
+.action-card-icon--orange { background: #fffbeb; color: #d97706; }
+.action-card-icon--purple { background: #eff6ff; color: #2563eb; }
 
 .action-card-title {
   font-size: 0.85rem;

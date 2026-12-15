@@ -10,12 +10,21 @@ class CategoryController extends Controller
 {
     public function index()
     {
-        return response()->json(Category::paginate(15));
+        return response()->json(Category::orderBy('name')->get());
+    }
+
+    private function rules(?Category $category = null): array
+    {
+        return [
+            'name' => 'required|string|max:100|unique:categories,name' . ($category ? ',' . $category->id : ''),
+            'description' => 'nullable|string|max:1000',
+            'status' => 'nullable|in:active,inactive',
+        ];
     }
 
     public function store(Request $_request)
     {
-        $record = Category::create($_request->all());
+        $record = Category::create($_request->validate($this->rules(), ['name.unique' => 'A category with this name already exists.']));
 
         return response()->json($record, 201);
     }
@@ -27,7 +36,7 @@ class CategoryController extends Controller
 
     public function update(Request $_request, Category $category)
     {
-        $category->update($_request->all());
+        $category->update($_request->validate($this->rules($category), ['name.unique' => 'A category with this name already exists.']));
 
         return response()->json($category->fresh());
     }

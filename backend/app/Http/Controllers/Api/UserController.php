@@ -77,11 +77,14 @@ class UserController extends Controller
             'password'    => 'nullable|string|min:8',
             'role'        => $isAdmin ? 'sometimes|nullable|string|in:customer,admin,shop_owner,shop_staff' : 'sometimes|nullable|string|max:50',
             'is_verified' => 'sometimes|boolean',
+            'is_blocked'  => 'sometimes|boolean',
         ]);
 
         // Only admins may change roles or verification; users cannot promote themselves.
         if (!$isAdmin) {
-            unset($data['role'], $data['is_verified']);
+            unset($data['role'], $data['is_verified'], $data['is_blocked']);
+        } elseif (!empty($data['is_blocked']) && (int) $request->user()->id === (int) $user->id) {
+            return response()->json(['message' => 'You cannot block your own account.'], 422);
         } elseif (array_key_exists('role', $data) && $data['role'] === null) {
             unset($data['role']);
         }
@@ -93,6 +96,11 @@ class UserController extends Controller
         }
 
         $user->update($data);
+
+        // A blocked user is signed out of every device immediately.
+        if (!empty($data['is_blocked'])) {
+            $user->tokens()->delete();
+        }
 
         return response()->json($user->fresh());
     }
@@ -151,7 +159,11 @@ class UserController extends Controller
             }
         }
 
-        $user->update(['img_url' => null]);
+        if ($user->profile_picture) {
+            Storage::disk('public')->delete($user->profile_picture);
+        }
+
+        $user->update(['img_url' => null, 'profile_picture' => null]);
 
         return response()->json([
             'message' => 'Avatar removed successfully',

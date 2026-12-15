@@ -1,12 +1,14 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useToast } from '@/composables/useToast'
-import api, { paymentApi } from '@/services/api'
+import api, { paymentApi, shopApi } from '@/services/api'
+import ConfirmModal from '@/components/ConfirmModal.vue'
 import '../../css/Payment.css'
 
+const { t } = useI18n()
 const toast = useToast()
 
-// Get current user's shop
 const getStoredUser = () => {
   if (typeof window === 'undefined') return null
   try {
@@ -33,117 +35,32 @@ const getCachedShop = (userId) => {
 
 const currentShop = ref(null)
 
+// The owner's own shop via GET /my-shop (204 / empty body when none)
 const loadShop = async () => {
-  const storedUser = getStoredUser()
-  if (!storedUser?.id) return null
-  
-  const cachedShop = getCachedShop(storedUser.id)
-  if (cachedShop) {
-    currentShop.value = cachedShop
-    return cachedShop
-  }
-  
   try {
-    const response = await api.get('/shops')
-    const shops = response.data.data || response.data || []
-    const userShops = shops.filter((s) => Number(s.owner_id) === Number(storedUser.id))
-    if (userShops.length > 0) {
-      currentShop.value = userShops[0]
-      return userShops[0]
-    }
+    const response = await shopApi.getMyShop()
+    const data = response?.status === 204 ? null : response?.data
+    currentShop.value = data?.id ? data : null
+    return currentShop.value
   } catch (e) {
-    console.error('Error fetching shops:', e)
-  }
-  return null
-}
-
-const mapPaymentToRow = (payment) => {
-  const bookingValue = payment?.booking_id || payment?.bookingId || payment?.booking?.id
-  const bookingId = bookingValue ? `BK${bookingValue}` : '-'
-  const paymentId = payment?.transaction_id || payment?.payment_id || (payment?.id ? `PAY-${payment.id}` : '-')
-  const amountValue = Number(payment?.amount ?? payment?.total_price ?? 0)
-  const rawStatus =
-    payment?.raw_status ??
-    payment?.booking_status ??
-    payment?.booking?.status ??
-    payment?.status ??
-    payment?.payment_status ??
-    'pending'
-  const rawStatusText = (rawStatus ?? '').toString().trim()
-  const statusKey = normalizeStatus(rawStatusText || 'pending')
-  const status = toStatusLabel(statusKey, rawStatusText || 'pending')
-  const date = toIsoDate(payment?.paid_at || payment?.created_at)
-
-  // Build vehicle name from brand + model or title
-  const vehicleBrand = payment?.booking?.vehicle?.brand ?? ''
-  const vehicleModel = payment?.booking?.vehicle?.model ?? ''
-  const vehicleTitle = payment?.booking?.vehicle?.title ?? payment?.booking?.vehicle?.name ?? ''
-  const vehicleName = [vehicleBrand, vehicleModel].filter(Boolean).join(' ') || vehicleTitle || 'Unknown Vehicle'
-  const vehicleType = payment?.booking?.vehicle?.type ?? ''
-
-  // Customer name and email
-  const customerName = payment?.booking?.user?.name || 'Unknown'
-  const customerEmail = payment?.booking?.user?.email ?? ''
-
-  return {
-    id: paymentId,
-    bookingId,
-    amount: Number.isFinite(amountValue) ? amountValue : 0,
-    date,
-    status,
-    rawStatus: rawStatusText || status,
-    statusKey,
-    customerName,
-    customerNameMissing: !customerName || customerName === 'Unknown',
-    customerEmail,
-    customerEmailMissing: !customerEmail,
-    vehicleName,
-    vehicleNameMissing: !vehicleName || vehicleName === 'Unknown Vehicle',
-    vehicleType,
-    vehicleTypeMissing: !vehicleType
+    console.error('Error fetching shop:', e)
+    const cached = getCachedShop(getStoredUser()?.id)
+    currentShop.value = cached?.id ? cached : null
+    return currentShop.value
   }
 }
 
-const toStatusLabel = (statusKey, rawStatus) => {
-  const labels = {
-    pending: 'Pending',
-    paid: 'Paid',
-    confirmed: 'Confirmed',
-    completed: 'Completed',
-    processing: 'Processing',
-    cancelled: 'Cancelled',
-    failed: 'Failed',
-    refunded: 'Refunded'
-  }
-  if (labels[statusKey]) return labels[statusKey]
-  const fallback = (rawStatus || '').toString().trim()
-  if (!fallback) return 'Pending'
-  return fallback
-    .replace(/[_-]+/g, ' ')
-    .replace(/\b\w/g, (match) => match.toUpperCase())
+// i18n keys for payment status labels
+const STATUS_LABEL_KEYS = {
+  pending: 'pending',
+  paid: 'statusPaid',
+  confirmed: 'confirmed',
+  completed: 'completed',
+  processing: 'statusProcessing',
+  cancelled: 'cancelled',
+  failed: 'statusFailed',
+  refunded: 'refunded'
 }
-
-const filter = ref('all')
-const dateFrom = ref('')
-const dateTo = ref('')
-const loading = ref(true)
-const error = ref('')
-const payments = ref([])
-const deletingPaymentId = ref(null)
-const actionMessage = ref('')
-const actionMessageType = ref('success')
-const selectedPaymentIds = ref([])
-const bulkDeleting = ref(false)
-
-const statusOptions = [
-  { value: 'all', label: 'All statuses' },
-  { value: 'paid', label: 'Paid' },
-  { value: 'pending', label: 'Pending' },
-  { value: 'confirmed', label: 'Confirmed' },
-  { value: 'completed', label: 'Completed' },
-  { value: 'failed', label: 'Failed' },
-  { value: 'cancelled', label: 'Cancelled' }
-]
 
 const normalizeStatus = (status) => {
   const raw = String(status || '').trim().toLowerCase()
@@ -152,11 +69,23 @@ const normalizeStatus = (status) => {
   return raw
 }
 
-const toIsoDate = (value) => {
+const toStatusLabel = (statusKey, rawStatus) => {
+  if (STATUS_LABEL_KEYS[statusKey]) return t(STATUS_LABEL_KEYS[statusKey])
+  const fallback = (rawStatus || '').toString().trim()
+  if (!fallback) return t('pending')
+  return fallback
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (match) => match.toUpperCase())
+}
+
+// Local calendar date key (YYYY-MM-DD) — not UTC, so "today" matches Cambodia time
+const toLocalDateKey = (value) => {
   if (!value) return ''
-  const date = new Date(value)
+  const date = value instanceof Date ? value : new Date(value)
   if (Number.isNaN(date.getTime())) return ''
-  return date.toISOString().split('T')[0]
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
 }
 
 const formatCurrency = (amount) =>
@@ -167,10 +96,9 @@ const formatCurrency = (amount) =>
   }).format(Number(amount || 0))
 
 const formatDateLabel = (value) => {
-  if (!value) return 'No date'
+  if (!value) return ''
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'No date'
-
+  if (Number.isNaN(date.getTime())) return ''
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
@@ -178,74 +106,86 @@ const formatDateLabel = (value) => {
   }).format(date)
 }
 
-const buildDisplayField = (value, fallback) => {
-  const text = String(value ?? '').trim()
+const formatTimeLabel = (value) => {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit' }).format(date)
+}
+
+const mapPaymentToRow = (payment) => {
+  const recordId = Number(payment?.payment_id ?? payment?.id)
+  const bookingValue = payment?.booking_id || payment?.bookingId || payment?.booking?.id
+  const reference = payment?.transaction_id || (Number.isFinite(recordId) && recordId > 0 ? `PAY-${recordId}` : '')
+  const amountValue = Number(payment?.amount ?? payment?.total_price ?? 0)
+  // Payment status (not the booking status)
+  const rawStatus =
+    payment?.payment_status ??
+    payment?.raw_status ??
+    payment?.status ??
+    'pending'
+  const rawStatusText = (rawStatus ?? '').toString().trim()
+  const statusKey = normalizeStatus(rawStatusText || 'pending')
+  const when = payment?.paid_at || payment?.created_at || ''
+
+  const vehicle = payment?.booking?.vehicle || {}
+  const vehicleName = [vehicle.brand, vehicle.model].filter(Boolean).join(' ') || vehicle.title || vehicle.name || ''
+  const customerName = payment?.booking?.user?.name || ''
+  const customerEmail = payment?.booking?.user?.email || ''
+
   return {
-    text: text || fallback,
-    missing: text === ''
+    paymentId: Number.isFinite(recordId) && recordId > 0 ? recordId : null,
+    id: reference || '—',
+    idMissing: !reference,
+    bookingId: bookingValue ? `#${bookingValue}` : t('bookingNotLinked'),
+    bookingIdMissing: !bookingValue,
+    amount: Number.isFinite(amountValue) ? amountValue : 0,
+    date: toLocalDateKey(when),
+    dateLabel: formatDateLabel(when) || t('noDate'),
+    dateLabelMissing: !when,
+    timeLabel: formatTimeLabel(when),
+    status: toStatusLabel(statusKey, rawStatusText),
+    statusKey,
+    customerName: customerName || t('unknownCustomer'),
+    customerNameMissing: !customerName,
+    customerEmail,
+    customerEmailMissing: !customerEmail,
+    vehicleName: vehicleName || t('unknownVehicle'),
+    vehicleNameMissing: !vehicleName,
+    vehicleType: vehicle.type || '',
+    vehicleTypeMissing: !vehicle.type
   }
 }
 
-const mapBookingToPayment = (entry) => {
-  const booking = entry?.booking || {}
-  const customer = booking?.user || {}
-  const vehicle = booking?.vehicle || {}
-  const rawStatus = entry?.payment_status || entry?.raw_status || entry?.status || booking?.payment_status || booking?.status || entry?.deposit_status
-  const amount = Number(entry?.amount ?? booking?.total_price ?? 0)
-  const isoDate = toIsoDate(entry?.paid_at || entry?.created_at || booking?.created_at || booking?.start_date || entry?.updated_at)
-  const paymentRecordId = entry?.payment_id ?? entry?.id ?? null
-  const bookingIdValue = entry?.booking_id || booking?.id || ''
-  const bookingIdField = buildDisplayField(bookingIdValue ? `Booking #${bookingIdValue}` : '', 'Booking not linked')
-  const transactionId = entry?.transaction_id || (paymentRecordId ? `PAY-${paymentRecordId}` : (bookingIdValue ? `PAY-${bookingIdValue}` : ''))
-  const paymentIdField = buildDisplayField(transactionId, 'Payment reference pending')
-  const customerNameField = buildDisplayField(customer?.name, 'Guest Customer')
-  const customerEmailField = buildDisplayField(customer?.email, 'No email available')
-  const vehicleNameField = buildDisplayField(vehicle?.name || vehicle?.title || [vehicle?.brand, vehicle?.model].filter(Boolean).join(' '), 'Unknown Vehicle')
-  const vehicleTypeField = buildDisplayField(vehicle?.type, 'Vehicle type unavailable')
-  const dateValueField = buildDisplayField(isoDate, 'No date recorded')
-  const dateLabelField = buildDisplayField(formatDateLabel(isoDate), 'No date')
+const filter = ref('all')
+const loading = ref(true)
+const error = ref('')
+const payments = ref([])
+const selectedPaymentIds = ref([])
+const bulkDeleting = ref(false)
+const showBulkDeleteConfirm = ref(false)
 
-  return {
-    paymentId: paymentRecordId,
-    id: paymentIdField.text,
-    idMissing: paymentIdField.missing,
-    bookingId: bookingIdField.text,
-    bookingIdMissing: bookingIdField.missing,
-    amount: Number.isFinite(amount) ? amount : 0,
-    date: dateValueField.text,
-    dateMissing: dateValueField.missing,
-    dateLabel: dateLabelField.text,
-    dateLabelMissing: dateLabelField.missing,
-    status: toStatusLabel(rawStatus),
-    customerName: customerNameField.text,
-    customerNameMissing: customerNameField.missing,
-    customerEmail: customerEmailField.text,
-    customerEmailMissing: customerEmailField.missing,
-    vehicleName: vehicleNameField.text,
-    vehicleNameMissing: vehicleNameField.missing,
-    vehicleType: vehicleTypeField.text,
-    vehicleTypeMissing: vehicleTypeField.missing
-  }
-}
+const statusOptions = computed(() => [
+  { value: 'all', label: t('allStatus') },
+  { value: 'paid', label: t('statusPaid') },
+  { value: 'pending', label: t('pending') },
+  { value: 'failed', label: t('statusFailed') },
+  { value: 'refunded', label: t('refunded') }
+])
 
 const fetchPayments = async () => {
   try {
     loading.value = true
-    error.value = null
-    
-    // First load the shop to get shop_id
+    error.value = ''
+
     const shop = await loadShop()
     const shopId = shop?.id
-    
-    // If no shop exists, show empty payments
+
     if (!shopId) {
       payments.value = []
-      loading.value = false
       return
     }
-    
-    console.log('Fetching payments from /shop-payments...')
-    
+
     const response = await api.get('/shop-payments')
     const payload = response?.data
     const allPayments = Array.isArray(payload)
@@ -256,17 +196,15 @@ const fetchPayments = async () => {
           ? payload.data.data
           : []
 
-    // Filter payments by shop_id
-    const filteredPayments = allPayments.filter((p) => {
+    const shopPayments = allPayments.filter((p) => {
       const paymentShopId = p.shop_id || p.booking?.shop_id || p.booking?.vehicle?.shop_id
       return Number(paymentShopId) === Number(shopId)
     })
 
-    console.log('Filtered payments by shop:', filteredPayments)
-    payments.value = filteredPayments.map(mapPaymentToRow)
+    payments.value = shopPayments.map(mapPaymentToRow)
   } catch (err) {
     console.error('Error fetching payments:', err)
-    error.value = 'Failed to load payment activity for this shop.'
+    error.value = t('failedToLoadPayments')
   } finally {
     loading.value = false
   }
@@ -276,61 +214,48 @@ onMounted(() => {
   fetchPayments()
 })
 
-const isRevenueStatus = (status) => {
-  const normalized = normalizeStatus(status)
-  return normalized === 'paid' || normalized === 'confirmed' || normalized === 'completed'
-}
+const isRevenueStatus = (statusKey) => ['paid', 'confirmed', 'completed'].includes(statusKey)
 
 const totalEarnings = computed(() =>
   payments.value
-    .filter((payment) => isRevenueStatus(payment.status))
+    .filter((payment) => isRevenueStatus(payment.statusKey))
     .reduce((sum, payment) => sum + payment.amount, 0)
 )
 
 const monthlyIncome = computed(() => {
   const now = new Date()
-  const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0]
+  const firstDayOfMonth = toLocalDateKey(new Date(now.getFullYear(), now.getMonth(), 1))
 
   return payments.value
-    .filter((payment) => isRevenueStatus(payment.status) && payment.date >= firstDayOfMonth)
+    .filter((payment) => isRevenueStatus(payment.statusKey) && payment.date && payment.date >= firstDayOfMonth)
     .reduce((sum, payment) => sum + payment.amount, 0)
 })
 
 const todayEarnings = computed(() => {
-  const today = new Date().toISOString().split('T')[0]
+  const today = toLocalDateKey(new Date())
 
   return payments.value
-    .filter((payment) => isRevenueStatus(payment.status) && payment.date === today)
+    .filter((payment) => isRevenueStatus(payment.statusKey) && payment.date === today)
     .reduce((sum, payment) => sum + payment.amount, 0)
 })
 
 const successfulCount = computed(() =>
-  payments.value.filter((payment) => isRevenueStatus(payment.status)).length
+  payments.value.filter((payment) => isRevenueStatus(payment.statusKey)).length
 )
 
 const pendingCount = computed(() =>
-  payments.value.filter((payment) => normalizeStatus(payment.status) === 'pending').length
+  payments.value.filter((payment) => payment.statusKey === 'pending').length
 )
 
 const averageTicket = computed(() => {
-  const revenuePayments = payments.value.filter((payment) => isRevenueStatus(payment.status))
+  const revenuePayments = payments.value.filter((payment) => isRevenueStatus(payment.statusKey))
   if (!revenuePayments.length) return 0
 
   return revenuePayments.reduce((sum, payment) => sum + payment.amount, 0) / revenuePayments.length
 })
 
-const latestPaymentLabel = computed(() => {
-  const latestWithDate = payments.value.find((payment) => payment.date)
-  return latestWithDate ? latestWithDate.dateLabel : 'No activity yet'
-})
-
 const filtered = computed(() =>
-  payments.value.filter((payment) => {
-    if (filter.value !== 'all' && normalizeStatus(payment.status) !== filter.value) return false
-    if (dateFrom.value && payment.date < dateFrom.value) return false
-    if (dateTo.value && payment.date > dateTo.value) return false
-    return true
-  })
+  payments.value.filter((payment) => filter.value === 'all' || payment.statusKey === filter.value)
 )
 
 const selectableFilteredPaymentIds = computed(() =>
@@ -350,23 +275,6 @@ watch(selectableFilteredPaymentIds, (visiblePaymentIds) => {
   const allowedIds = new Set(visiblePaymentIds)
   selectedPaymentIds.value = selectedPaymentIds.value.filter((paymentId) => allowedIds.has(paymentId))
 })
-
-const filteredRevenue = computed(() =>
-  filtered.value
-    .filter((payment) => isRevenueStatus(payment.status))
-    .reduce((sum, payment) => sum + payment.amount, 0)
-)
-
-const activeFilterLabel = computed(() => {
-  if (filter.value === 'all') return 'All statuses'
-  return toStatusLabel(filter.value)
-})
-
-const clearFilters = () => {
-  filter.value = 'all'
-  dateFrom.value = ''
-  dateTo.value = ''
-}
 
 const togglePaymentSelection = (payment) => {
   const paymentId = Number(payment?.paymentId)
@@ -391,47 +299,17 @@ const toggleSelectAllFiltered = () => {
   selectedPaymentIds.value = [...selectableFilteredPaymentIds.value]
 }
 
-const removePayment = async (payment) => {
-  const paymentId = Number(payment?.paymentId)
-  if (!Number.isFinite(paymentId) || paymentId <= 0) {
-    actionMessageType.value = 'error'
-    actionMessage.value = 'This payment record cannot be deleted.'
-    toast.error(actionMessage.value)
-    return
-  }
-
-  const shouldDelete = window.confirm(`Delete payment ${payment.id}?`)
-  if (!shouldDelete) return
-
-  try {
-    deletingPaymentId.value = paymentId
-    actionMessage.value = ''
-    await paymentApi.delete(paymentId)
-    payments.value = payments.value.filter((entry) => Number(entry.paymentId) !== paymentId)
-    selectedPaymentIds.value = selectedPaymentIds.value.filter((id) => id !== paymentId)
-    actionMessageType.value = 'success'
-    actionMessage.value = 'Payment deleted successfully.'
-    toast.success(actionMessage.value)
-  } catch (err) {
-    console.error('Error deleting payment:', err)
-    actionMessageType.value = 'error'
-    actionMessage.value = err?.response?.data?.message || 'Failed to delete payment.'
-    toast.error(actionMessage.value)
-  } finally {
-    deletingPaymentId.value = null
-  }
+const requestBulkDelete = () => {
+  if (!selectedPaymentIds.value.length) return
+  showBulkDeleteConfirm.value = true
 }
 
 const removeSelectedPayments = async () => {
   const paymentIds = [...selectedPaymentIds.value]
   if (!paymentIds.length) return
 
-  const shouldDelete = window.confirm(`Delete ${paymentIds.length} selected payment${paymentIds.length > 1 ? 's' : ''}?`)
-  if (!shouldDelete) return
-
   try {
     bulkDeleting.value = true
-    actionMessage.value = ''
 
     const results = await Promise.allSettled(paymentIds.map((paymentId) => paymentApi.delete(paymentId)))
     const deletedIds = []
@@ -451,20 +329,14 @@ const removeSelectedPayments = async () => {
     }
 
     if (failedCount === 0) {
-      actionMessageType.value = 'success'
-      actionMessage.value = `${deletedIds.length} payment${deletedIds.length > 1 ? 's were' : ' was'} deleted successfully.`
-      toast.success(actionMessage.value)
+      toast.success(t('paymentsDeletedSuccess', { count: deletedIds.length }))
       return
     }
 
-    actionMessageType.value = 'error'
-    actionMessage.value = `${deletedIds.length} payment${deletedIds.length !== 1 ? 's' : ''} deleted, ${failedCount} failed.`
-    toast.error(actionMessage.value)
+    toast.error(t('paymentsDeletedPartial', { deleted: deletedIds.length, failed: failedCount }))
   } catch (err) {
     console.error('Error deleting selected payments:', err)
-    actionMessageType.value = 'error'
-    actionMessage.value = 'Failed to delete selected payments.'
-    toast.error(actionMessage.value)
+    toast.error(t('paymentsDeleteFailed'))
   } finally {
     bulkDeleting.value = false
   }
@@ -539,23 +411,21 @@ const removeSelectedPayments = async () => {
     <section class="payments-panel">
 
       <div class="results-bar">
-        <span class="results-count">{{ filtered.length }} records</span>
+        <span class="results-count">{{ $t('recordsCount', { count: filtered.length }) }}</span>
         <div class="results-actions">
-          <span class="results-meta">Showing {{ activeFilterLabel.toLowerCase() }} payment activity</span>
+          <select v-model="filter" class="payments-status-filter" :aria-label="$t('filterByStatus')">
+            <option v-for="option in statusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+          </select>
           <button
             v-if="selectedCount > 0"
             class="bulk-delete-btn"
-            :disabled="bulkDeleting || deletingPaymentId !== null"
-            @click="removeSelectedPayments"
+            :disabled="bulkDeleting"
+            @click="requestBulkDelete"
           >
-            {{ bulkDeleting ? 'Deleting...' : `Delete Selected (${selectedCount})` }}
+            {{ bulkDeleting ? $t('deleting') : $t('deleteSelectedCount', { count: selectedCount }) }}
           </button>
         </div>
       </div>
-      
-      <p v-if="actionMessage" :class="['payments-feedback', `payments-feedback--${actionMessageType}`]">
-        {{ actionMessage }}
-      </p>
 
       <div class="table-container">
         <div v-if="loading" class="loading-state">
@@ -577,7 +447,8 @@ const removeSelectedPayments = async () => {
                   type="checkbox"
                   :checked="allSelectableFilteredSelected"
                   :indeterminate.prop="selectedCount > 0 && !allSelectableFilteredSelected"
-                  :disabled="!selectableFilteredPaymentIds.length || bulkDeleting || deletingPaymentId !== null"
+                  :disabled="!selectableFilteredPaymentIds.length || bulkDeleting"
+                  :aria-label="$t('selectAll')"
                   @change="toggleSelectAllFiltered"
                 />
               </th>
@@ -591,7 +462,7 @@ const removeSelectedPayments = async () => {
           </thead>
           <tbody>
             <tr v-if="filtered.length === 0">
-              <td colspan="8" class="empty-state">
+              <td colspan="7" class="empty-state">
                 <div class="empty-content">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                     <line x1="12" y1="1" x2="12" y2="23"></line>
@@ -609,7 +480,8 @@ const removeSelectedPayments = async () => {
                   class="select-checkbox"
                   type="checkbox"
                   :checked="payment.paymentId ? selectedPaymentIds.includes(Number(payment.paymentId)) : false"
-                  :disabled="!payment.paymentId || bulkDeleting || deletingPaymentId === payment.paymentId"
+                  :disabled="!payment.paymentId || bulkDeleting"
+                  :aria-label="$t('selectPayment', { id: payment.id })"
                   @change="togglePaymentSelection(payment)"
                 />
               </td>
@@ -634,12 +506,12 @@ const removeSelectedPayments = async () => {
               <td data-label="Date">
                 <div class="cell-stack">
                   <strong :class="{ 'cell-placeholder': payment.dateLabelMissing }">{{ payment.dateLabel }}</strong>
-                  <span :class="{ 'cell-placeholder': payment.dateMissing }">{{ payment.date }}</span>
+                  <span v-if="payment.timeLabel">{{ payment.timeLabel }}</span>
                 </div>
               </td>
               <td class="amount-cell" data-label="Amount">{{ formatCurrency(payment.amount) }}</td>
               <td class="status-cell" data-label="Status">
-                <span :class="['payments-status-badge', normalizeStatus(payment.status)]">
+                <span :class="['payments-status-badge', payment.statusKey]">
                   {{ payment.status }}
                 </span>
               </td>
@@ -648,5 +520,15 @@ const removeSelectedPayments = async () => {
         </table>
       </div>
     </section>
+
+    <ConfirmModal
+      v-model="showBulkDeleteConfirm"
+      :title="$t('deletePaymentsTitle')"
+      :message="$t('deletePaymentsMessage', { count: selectedCount })"
+      :helper-text="$t('actionCannotBeUndone')"
+      :cancel-text="$t('cancel')"
+      :confirm-text="$t('delete')"
+      @confirm="removeSelectedPayments"
+    />
   </div>
 </template>

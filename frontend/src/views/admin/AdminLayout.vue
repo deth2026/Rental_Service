@@ -3,14 +3,13 @@ import { API_BASE } from '@/services/apiBase'
 import { computed, onBeforeUnmount, onMounted, ref, useAttrs, watch } from 'vue'
 import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useTheme } from '../../composables/useTheme'
+import api from '../../services/api.js'
 import { useNotifications } from '../../composables/useNotifications'
 import userService from '../../services/userService.js'
 import { useAdminStore } from '../../stores/adminStore.js'
 import { CAMBODIA_TIMEZONE, cambodiaDateTimeLabel, cambodiaYear } from '../../utils/cambodiaTime.js'
 import '../../css/DashboardAdmin.css'
 import ConfirmModal from '../../components/ConfirmModal.vue'
-import ToastStack from '../../components/ToastStack.vue'
 import LanguageSwitcher from '../../components/LanguageSwitcher.vue'
 
 defineOptions({
@@ -19,7 +18,6 @@ defineOptions({
 
 const route = useRoute()
 const router = useRouter()
-const { isDark, toggleTheme } = useTheme()
 const adminStore = useAdminStore()
 const { t } = useI18n()
 
@@ -84,12 +82,17 @@ const activePath = computed(() => route.path)
 
 const routerViewAttrs = useAttrs()
 
-// Check if current page should hide search bar
-const shouldShowSearch = computed(() => {
-  const path = route.path
-  // Hide search on all admin pages
-  return !path.startsWith('/admin')
-})
+// List pages that filter their rows on route.query.q
+const SEARCHABLE_PATHS = [
+  '/admin/shops',
+  '/admin/users',
+  '/admin/vehicles',
+  '/admin/bookings',
+  '/admin/categories',
+  '/admin/cities',
+  '/admin/coupons',
+]
+const shouldShowSearch = computed(() => SEARCHABLE_PATHS.some((p) => route.path.startsWith(p)))
 
 const isActive = (path) => {
   if (path === '/admin') return activePath.value === '/admin' || activePath.value === '/admin/'
@@ -171,31 +174,43 @@ const handleDocumentClick = (event) => {
   showNotificationsPopup.value = false
 }
 
+const clearSessionStorage = () => {
+  const keys = []
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i)
+    if (key && key.startsWith('user_')) keys.push(key)
+  }
+  keys.forEach((key) => localStorage.removeItem(key))
+  localStorage.removeItem('auth_token')
+  localStorage.removeItem('token')
+  localStorage.removeItem('user')
+}
+
 const handleLogout = async () => {
   try {
-    localStorage.removeItem('auth_token')
-    localStorage.removeItem('token')
-    localStorage.removeItem('user')
-    router.push('/login')
-  } catch (error) {
-    console.error('Logout failed:', error)
+    // Revoke the token server-side; a failure here must not block logging out locally.
+    await api.post('/auth/logout')
+  } catch {
+    // ignore
   }
+  clearSessionStorage()
+  router.push('/login')
+}
+
+const applySearch = () => {
+  if (!shouldShowSearch.value) return
+  const q = String(searchQuery.value || '').trim()
+  const currentQ = String(route.query.q || '').trim()
+  if (q === currentQ) return
+  const nextQuery = { ...route.query }
+  if (q) nextQuery.q = q
+  else delete nextQuery.q
+  router.replace({ query: nextQuery })
 }
 
 const onSearchSubmit = () => {
-  const q = searchQuery.value.trim()
-  if (!q) return
-
-  const path = route.path
-  const searchable = [
-    '/admin/shops',
-    '/admin/users',
-    '/admin/vehicles',
-    '/admin/bookings',
-  ]
-
-  const target = searchable.find((p) => path.startsWith(p)) || '/admin/shops'
-  router.push({ path: target, query: { q } })
+  if (searchTimer) window.clearTimeout(searchTimer)
+  applySearch()
 }
 
 watch(
@@ -209,24 +224,7 @@ watch(
 
 watch(searchQuery, (value) => {
   if (searchTimer) window.clearTimeout(searchTimer)
-  searchTimer = window.setTimeout(() => {
-    const q = String(value || '').trim()
-    const currentQ = String(route.query.q || '').trim()
-    if (q === currentQ) return
-
-    const searchable = [
-      '/admin/shops',
-      '/admin/users',
-      '/admin/vehicles',
-      '/admin/bookings',
-    ]
-    if (!searchable.some(p => route.path.startsWith(p))) return
-
-    const nextQuery = { ...route.query }
-    if (q) nextQuery.q = q
-    else delete nextQuery.q
-    router.replace({ query: nextQuery })
-  }, 400)
+  searchTimer = window.setTimeout(applySearch, 300)
 })
 
 watch(
@@ -236,7 +234,22 @@ watch(
   }
 )
 
+// The admin panel is always rendered in light mode. The shared `data-theme`
+// attribute may be 'dark' from the shop dashboard, so force light while the
+// admin layout is mounted and restore the previous value afterwards.
+let previousThemeAttr = null
+const forceLightTheme = () => {
+  previousThemeAttr = document.documentElement.getAttribute('data-theme')
+  document.documentElement.setAttribute('data-theme', 'light')
+  document.documentElement.classList.remove('dark-theme')
+  localStorage.removeItem('admin_theme')
+  document.body.style.removeProperty('background')
+  document.body.style.removeProperty('background-color')
+  document.body.style.removeProperty('color')
+}
+
 onMounted(() => {
+  forceLightTheme()
   adminStore.load().catch(() => {})
   fetchUserProfile()
   clockTimer = window.setInterval(() => {
@@ -261,14 +274,7 @@ const fetchUserProfile = async () => {
     
     // Handle 401 unauthorized - redirect to login
     if (response.status === 401) {
-      localStorage.removeItem('auth_token')
-      localStorage.removeItem('user')
-      localStorage.removeItem('user_name')
-      localStorage.removeItem('user_email')
-      localStorage.removeItem('user_phone')
-      localStorage.removeItem('user_job_title')
-      localStorage.removeItem('user_bio')
-      localStorage.removeItem('user_profile_picture')
+      clearSessionStorage()
       router.push('/login')
       return
     }
@@ -291,7 +297,7 @@ const fetchUserProfile = async () => {
       localStorage.setItem('user_name', user.name || existingName || '')
       localStorage.setItem('user_email', user.email || existingEmail || '')
       localStorage.setItem('user_phone', user.phone || existingPhone || '')
-      localStorage.setItem('user_job_title', user.job_title || user.role || existingJobTitle || 'Super Admin')
+      localStorage.setItem('user_job_title', user.job_title || existingJobTitle || '')
       localStorage.setItem('user_bio', user.bio || existingBio || '')
       localStorage.setItem('user_profile_picture', user.profile_picture || user.avatar_url || existingProfilePicture || '')
     }
@@ -301,6 +307,8 @@ const fetchUserProfile = async () => {
 }
 
 onBeforeUnmount(() => {
+  if (previousThemeAttr) document.documentElement.setAttribute('data-theme', previousThemeAttr)
+  else document.documentElement.removeAttribute('data-theme')
   if (searchTimer) window.clearTimeout(searchTimer)
   if (clockTimer) window.clearInterval(clockTimer)
   document.removeEventListener('click', handleDocumentClick)
@@ -346,38 +354,31 @@ const cambodiaCurrentYear = computed(() => cambodiaYear(new Date(nowTick.value))
 
       <div class="admin-main">
         <header class="admin-topbar">
-          <form v-if="shouldShowSearch" class="topbar-search" @submit.prevent="onSearchSubmit">
+          <form v-if="shouldShowSearch" class="topbar-search" role="search" @submit.prevent="onSearchSubmit">
             <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
             <input
               v-model="searchQuery"
               type="search"
-              :placeholder="t('searchPlaceholder')"
-              aria-label="Search"
+              :placeholder="t('adminPanel.layout.searchThisPage')"
+              :aria-label="t('adminPanel.layout.searchThisPage')"
             />
           </form>
-          <div v-else class="topbar-search"></div>
 
           <div class="topbar-actions">
             <!-- Language Toggle -->
             <LanguageSwitcher />
-            <div class="topbar-time" :title="`Cambodia time (${CAMBODIA_TIMEZONE})`">
+            <div class="topbar-time" :title="t('adminPanel.layout.cambodiaTime', { tz: CAMBODIA_TIMEZONE })">
               <span class="topbar-time-year">{{ cambodiaCurrentYear }}</span>
               <span class="dot">•</span>
               <span class="topbar-time-clock">{{ cambodiaClockLabel }}</span>
             </div>
-            <button 
-              type="button" 
-              class="icon-btn" 
-              :title="isDark ? 'Switch to light mode' : 'Switch to dark mode'" 
-              @click="toggleTheme"
-            >
-              <i :class="isDark ? 'fa-regular fa-sun' : 'fa-regular fa-moon'" aria-hidden="true"></i>
-            </button>
             <div class="topbar-notifications" ref="notificationButtonRef">
               <button
                 type="button"
                 class="icon-btn"
-                title="Notifications"
+                :title="$t('notifications')"
+                :aria-label="$t('notifications')"
+                :aria-expanded="showNotificationsPopup"
                 @click.stop="toggleNotificationsPopup"
               >
                 <i class="fa-regular fa-bell" aria-hidden="true"></i>
@@ -455,15 +456,15 @@ const cambodiaCurrentYear = computed(() => cambodiaYear(new Date(nowTick.value))
       </div>
     </div>
 
-     <ToastStack />
 
      <ConfirmModal
        v-model="showLogoutConfirm"
-       title="Logout"
-       message="Are you sure you want to logout?"
-       cancel-text="Cancel"
-       confirm-text="Yes, Logout"
-       variant="danger"
+       :title="t('logout')"
+       :message="t('confirmLogout')"
+       :helper-text="t('adminPanel.layout.logoutHelper')"
+       variant="primary"
+       :cancel-text="t('cancel')"
+       :confirm-text="t('adminPanel.layout.logoutConfirm')"
        @confirm="handleLogout"
      />
   </div>
@@ -492,7 +493,7 @@ const cambodiaCurrentYear = computed(() => cambodiaYear(new Date(nowTick.value))
   min-width: 18px;
   padding: 0 6px;
   border-radius: 999px;
-  background: #ef4444;
+  background: #dc2626;
   color: white;
   display: inline-flex;
   align-items: center;
@@ -506,7 +507,7 @@ const cambodiaCurrentYear = computed(() => cambodiaYear(new Date(nowTick.value))
   background: #ffffff;
   border-radius: 18px;
   padding: 0.85rem;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   box-shadow: 0 24px 50px rgba(15, 23, 42, 0.25);
   z-index: 30;
   display: flex;
@@ -517,7 +518,7 @@ const cambodiaCurrentYear = computed(() => cambodiaYear(new Date(nowTick.value))
   width: 46px;
   height: 46px;
   border-radius: 50%;
-  background: #eef2ff;
+  background: #eff6ff;
   display: grid;
   place-items: center;
   font-weight: 700;
@@ -541,16 +542,16 @@ const cambodiaCurrentYear = computed(() => cambodiaYear(new Date(nowTick.value))
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #ef4444;
+  background: #dc2626;
   border: 2px solid #ffffff;
-  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.25);
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.25);
 }
 .notifications-popup__header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   font-size: 0.85rem;
-  color: #374151;
+  color: #334155;
   font-weight: 600;
 }
 .notifications-popup__content {
@@ -562,7 +563,7 @@ const cambodiaCurrentYear = computed(() => cambodiaYear(new Date(nowTick.value))
   width: 6px;
 }
 .notifications-popup__content::-webkit-scrollbar-thumb {
-  background: rgba(59, 130, 246, 0.35);
+  background: rgba(37, 99, 235, 0.35);
   border-radius: 999px;
 }
 .notifications-popup__list {
@@ -588,20 +589,20 @@ const cambodiaCurrentYear = computed(() => cambodiaYear(new Date(nowTick.value))
   margin: 0;
   font-size: 0.95rem;
   font-weight: 600;
-  color: #111827;
+  color: #0f172a;
 }
 .notifications-popup__message {
   margin: 0.2rem 0;
   font-size: 0.85rem;
-  color: #4b5563;
+  color: #475569;
 }
 .notifications-popup__time {
   font-size: 0.75rem;
-  color: #6b7280;
+  color: #64748b;
 }
 .notifications-popup__empty {
   text-align: center;
-  color: #6b7280;
+  color: #64748b;
   font-size: 0.85rem;
   padding: 0.75rem 0;
 }
@@ -615,16 +616,16 @@ const cambodiaCurrentYear = computed(() => cambodiaYear(new Date(nowTick.value))
 .link-btn {
   font-size: 0.85rem;
   font-weight: 600;
-  color: #047857;
+  color: #16a34a;
 }
 .ghost-pill--mini {
   border-radius: 999px;
-  border: 1px solid #d1d5db;
+  border: 1px solid #cbd5e1;
   background: transparent;
   padding: 0.35rem 0.75rem;
   font-size: 0.7rem;
   cursor: pointer;
-  color: #374151;
+  color: #334155;
 }
 .ghost-pill--mini:disabled {
   opacity: 0.6;

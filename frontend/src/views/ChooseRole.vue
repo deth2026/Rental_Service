@@ -1,21 +1,15 @@
 <script setup>
 import { useRouter } from "vue-router";
-import { ref, onMounted } from "vue";
+import { onMounted } from "vue";
 import { useI18n } from "vue-i18n";
-import api from "../services/api";
 import "../css/chooserole.css";
 
 const router = useRouter();
 const { t } = useI18n();
-const adminAlreadyRegistered = ref(false);
 
 const selectRole = (role) => {
   localStorage.setItem("selectedRole", role);
-  if (role === 'admin') {
-    router.push("/login");
-  } else {
-    router.push(`/register?role=${role}`);
-  }
+  router.push(`/register?role=${role}`);
 };
 
 onMounted(async () => {
@@ -41,12 +35,6 @@ onMounted(async () => {
     }
   }
 
-  try {
-    const { data } = await api.get('/admin/exists');
-    adminAlreadyRegistered.value = Boolean(data?.has_admin);
-  } catch (error) {
-    console.error('Failed to check admin presence', error);
-  }
 });
 </script>
 
@@ -79,22 +67,6 @@ onMounted(async () => {
           <span class="role-card-desc">{{ t('registerYourShop') }} — {{ t('ctaDesc') }}</span>
         </button>
 
-        <!-- Admin -->
-        <button
-          type="button"
-          class="role-card"
-          :class="{ 'role-card--disabled': adminAlreadyRegistered }"
-          :disabled="adminAlreadyRegistered"
-          @click="selectRole('admin')"
-        >
-          <span class="role-icon role-icon--admin" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-              <path d="M9 12.75 11.25 15 15 9.75m-3-7.036A11.959 11.959 0 0 1 3.598 6 11.99 11.99 0 0 0 3 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285Z" />
-            </svg>
-          </span>
-          <span class="role-card-title">{{ t('admin') }}</span>
-          <span class="role-card-desc">{{ adminAlreadyRegistered ? t('adminRegistered') : t('adminDashboard') }}</span>
-        </button>
       </div>
 
       <p class="role-hint">{{ t('haveAccount') }} <RouterLink to="/login" style="color: var(--color-primary); font-weight: 600;">{{ t('loginLink') }}</RouterLink></p>

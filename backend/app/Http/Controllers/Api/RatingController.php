@@ -55,19 +55,16 @@ class RatingController extends Controller
     public function shopAverageRating(Request $request)
     {
         // Check for specific shop_id in query params
-        $requestedShopId = $request->query('shop_id');
-        $userShopIds = $this->getShopIdsFromUser($request);
-        
-        $shopIds = [];
-        if ($requestedShopId) {
-            // If specific shop_id requested, verify ownership
-            if (!empty($userShopIds) && in_array($requestedShopId, $userShopIds)) {
-                $shopIds = [(int)$requestedShopId];
-            } else {
-                $shopIds = [0]; // Non-existent to return empty results
-            }
+        // A shop's average rating is public (it is shown on customer shop cards).
+        // Without shop_id, fall back to the signed-in owner's shops.
+        $requestedShopId = (int) $request->query('shop_id');
+        if ($requestedShopId > 0) {
+            $shopIds = [$requestedShopId];
         } else {
-            $shopIds = $userShopIds;
+            if (!$request->user() && ($sanctumUser = auth('sanctum')->user())) {
+                $request->setUserResolver(fn () => $sanctumUser);
+            }
+            $shopIds = $this->getShopIdsFromUser($request);
         }
         
         if (empty($shopIds)) {

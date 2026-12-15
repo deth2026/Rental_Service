@@ -4,7 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { logoutUser } from '@/services/auth'
-import { shopApi, vehicleApi } from '@/services/api'
+import api, { vehicleApi } from '@/services/api'
 import CommonFooter from '@/components/CommonFooter.vue'
 import UserNavbar from '@/components/UserNavbar.vue'
 import MobileCustomerLayout from '@/components/MobileCustomerLayout.vue'
@@ -21,11 +21,11 @@ const SEARCH_HISTORY_KEY = 'chong_choul_province_searches'
 const CAMBODIA_PROVINCES = [
   'Banteay Meanchey',
   'Battambang',
-  'Kompong Cham',
-  'Kompong Chhnang',
-  'Kompong Speu',
-  'Kompong Thom',
-  'Kompot',
+  'Kampong Cham',
+  'Kampong Chhnang',
+  'Kampong Speu',
+  'Kampong Thom',
+  'Kampot',
   'Kandal',
   'Kep',
   'Koh Kong',
@@ -265,6 +265,10 @@ const normalizeShop = (shop) => {
     img_url: shop.img_url || '',
     img_url_full: shop.img_url_full || '',
     total_reviews: Number(shop.total_reviews || 0),
+    rating: (() => {
+      const r = Number(shop.average_rating ?? shop.rating ?? 0)
+      return r > 0 ? r.toFixed(1) : null
+    })(),
     vehicleCount: Number(shop.vehicle_count ?? shop.vehicleCount ?? 0),
     vehicleTypes: Array.isArray(shop.vehicle_types) ? shop.vehicle_types : [],
   }
@@ -363,7 +367,6 @@ const searchProvince = () => {
   provinceQuery.value = matched
   searchMessage.value = t('showingShopsIn', { province: matched })
   saveToSearchHistory(matched)
-  activeShopTab.value = null
 }
 
 const selectProvince = (province) => {
@@ -371,14 +374,12 @@ const selectProvince = (province) => {
     selectedProvince.value = ALL_PROVINCES_KEY
     provinceQuery.value = ''
     searchMessage.value = t('showingAllBranches')
-    activeShopTab.value = null
-    return
+      return
   }
   selectedProvince.value = province
   provinceQuery.value = province
   searchMessage.value = t('showingShopsIn', { province })
   saveToSearchHistory(province)
-  activeShopTab.value = null
 }
 
 const normalizeType = (raw) => {
@@ -470,7 +471,7 @@ const loadShops = async () => {
   dataError.value = ''
 
   try {
-    const response = await shopApi.getAll({ active_only: true })
+    const response = await api.get('/shops', { params: { active_only: true, per_page: 500 } })
     shops.value = parseArrayPayload(response.data)
       .map((shop) => normalizeShop(shop))
       .filter((shop) => shop.status === 'active')
@@ -479,9 +480,8 @@ const loadShops = async () => {
       selectedProvince.value = shops.value[0]?.province || ALL_PROVINCES_KEY
       provinceQuery.value = isAllMode.value ? '' : selectedProvince.value
     }
-  } catch (error) {
-    console.error(error)
-    dataError.value = t('error') + ': ' + t('noBranches')
+  } catch {
+    dataError.value = t('loadShopsFailed')
   } finally {
     isLoading.value = false
   }
@@ -490,11 +490,11 @@ const loadShops = async () => {
 const loadVehicles = async () => {
   isLoadingVehicles.value = true
   try {
-    const response = await vehicleApi.getAll()
+    const response = await vehicleApi.getAll({ per_page: 500 })
     const data = parseArrayPayload(response.data)
     vehicles.value = data.map(normalizeVehicle)
-  } catch (error) {
-    console.error('Failed to load vehicles:', error)
+  } catch {
+    vehicles.value = []
   } finally {
     isLoadingVehicles.value = false
   }
@@ -534,12 +534,6 @@ const enableLocation = () => {
     { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
   )
 }
-
-const dashboardNavItems = computed(() => [
-  { label: t('home'), route: '/view_shop' },
-  { label: t('myBookings'), route: '/my-bookings' },
-  { label: t('setting'), route: '/user/profile' },
-])
 
 const onLogout = async () => {
   await logoutUser()
@@ -588,7 +582,6 @@ onMounted(async () => {
   <MobileCustomerLayout :show-back="false" :show-fab="false">
     <div class="customer-page">
       <UserNavbar
-      :nav-items="dashboardNavItems"
       :show-back-button="false"
       :show-fallback-message="false"
       @logout-request="onLogout"
@@ -776,7 +769,7 @@ onMounted(async () => {
                 </p>
                 <div class="shop-card-footer">
                   <span v-if="shop.rating" class="shop-rating">
-                    <i class="fa-solid fa-star"></i> {{ shop.rating }}
+                    <i class="fa-solid fa-star" aria-hidden="true"></i> {{ shop.rating }}
                     <small v-if="shop.total_reviews">({{ shop.total_reviews }})</small>
                   </span>
                   <span class="shop-view-vehicles">
@@ -940,7 +933,7 @@ onMounted(async () => {
   color: #475569;
 }
 .location-status-box i {
-  color: #ef4444;
+  color: #dc2626;
 }
 .location-btn-sm {
   display: inline-flex;

@@ -1,8 +1,8 @@
-.panel {
+.panel.coupons-page {
   background: #fff;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
-  padding: 120px;
+  padding: 20px;
 }
 
 .panel.coupons-page {
@@ -111,7 +111,7 @@ button {
 }
 
 .danger {
-  background: #ef4444;
+  background: #dc2626;
   color: #fff;
 }
 
@@ -165,7 +165,7 @@ button {
 
 .discount-percent {
   font-weight: 700;
-  color: #059669;
+  color: #16a34a;
 }
 
 .discount-amount {
@@ -207,7 +207,7 @@ button {
 }
 
 .status-badge.status-expiring {
-  background: #fef3c7;
+  background: #fffbeb;
   color: #92400e;
 }
 
@@ -293,7 +293,7 @@ button {
 }
 
 .coupon-action.edit {
-  border-color: #e0e7ff;
+  border-color: #dbeafe;
   background: #ffffff;
 }
 
@@ -328,7 +328,7 @@ button {
   width: 40px;
   height: 40px;
   border: 3px solid #e2e8f0;
-  border-top-color: #3b82f6;
+  border-top-color: #2563eb;
   border-radius: 50%;
   animation: spin 1s linear infinite;
 }
@@ -414,13 +414,13 @@ button {
 .toast.success {
   background: #d1fae5;
   color: #065f46;
-  border-left: 4px solid #10b981;
+  border-left: 4px solid #16a34a;
 }
 
 .toast.error {
   background: #fee2e2;
   color: #dc2626;
-  border-left: 4px solid #ef4444;
+  border-left: 4px solid #dc2626;
 }
 
 @keyframes slideIn {
@@ -561,7 +561,7 @@ button {
 .form-group input:focus,
 .form-group select:focus {
   outline: none;
-  border-color: #3b82f6;
+  border-color: #2563eb;
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
 }
 
@@ -603,7 +603,7 @@ button {
 .store-btn {
   padding: 10px 24px;
   border: none;
-  background: #3b82f6;
+  background: #2563eb;
   border-radius: 8px;
   font-size: 14px;
   font-weight: 600;
@@ -669,7 +669,7 @@ button {
 
 .delete-coupon-code {
   font-size: 14px;
-  color: #e74c3c;
+  color: #dc2626;
   font-weight: 600;
   margin: 0 0 16px;
   padding: 8px 16px;
@@ -709,7 +709,7 @@ button {
 .delete-confirm-btn {
   padding: 12px 24px;
   border: none;
-  background: #e74c3c;
+  background: #dc2626;
   border-radius: 8px;
   font-size: 14px;
   font-weight: 600;

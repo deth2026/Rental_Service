@@ -5,12 +5,13 @@ import UserProfileMenu from '@/components/UserProfileMenu.vue'
 import NotificationMenu from '@/components/NotificationMenu.vue'
 import { useNotifications } from '@/composables/useNotifications'
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue'
+import { useToast } from '@/composables/useToast'
 
-const baseNavItems = [{ label: 'Home', route: '/' }]
-const defaultNavItems = [
-  ...baseNavItems,
-  { label: 'My Bookings', route: '/my-bookings' },
-  { label: 'Profile', route: '/user/profile' }
+// One navigation for every customer page (labels are i18n keys).
+const customerNavItems = [
+  { key: 'home', labelKey: 'navHome', route: '/view_shop' },
+  { key: 'bookings', labelKey: 'myBookings', route: '/my-bookings' },
+  { key: 'profile', labelKey: 'navProfile', route: '/user/profile' }
 ]
 
 const props = defineProps({
@@ -45,34 +46,31 @@ const notificationMenuOpen = ref(false)
 const notificationMenuRef = ref(null)
 const mobileMenuOpen = ref(false)
 
-const resolvedNavItems = computed(() => {
-  return props.navItems && props.navItems.length > 0 ? props.navItems : defaultNavItems
-})
+// `navItems` / `activeLabel` props are kept for compatibility, but every customer
+// page now shows the same navigation so labels and order never drift apart.
+const resolvedNavItems = computed(() => customerNavItems)
 
 const activeNav = computed(() => {
-  if (props.activeLabel) return props.activeLabel
-  // Try to find the item that matches the current route
-  const matchedItem = resolvedNavItems.value.find(item => 
-    item.route && route.path.startsWith(item.route)
-  )
-  return matchedItem?.label || resolvedNavItems.value[0]?.label || 'Home'
+  const path = route.path
+  if (path.startsWith('/my-bookings') || path.startsWith('/bookings')) return 'bookings'
+  if (path.startsWith('/user/profile') || path.startsWith('/settings')) return 'profile'
+  if (path.startsWith('/notifications')) return ''
+  return 'home'
 })
+
+const toast = useToast()
 
 const shouldShowBackButton = computed(() => {
   if (!props.showBackButton) return false
   return !route.path.startsWith('/view_shop')
 })
 
-const notify = (message) => {
-  window.alert(message)
-}
-
 const handleNavClick = (item) => {
   const hasRoute = item.route && item.route !== '#'
   if (hasRoute) {
     router.push(item.route)
   } else if (props.showFallbackMessage) {
-    notify(item.fallbackMessage || 'This page is not available yet.')
+    toast.info(item.fallbackMessage || 'This page is not available yet.')
   }
 
   emit('nav-click', item)
@@ -128,22 +126,24 @@ onBeforeUnmount(() => {
 <template>
   <header class="user-navbar-shell">
     <div class="user-navbar">
-      <div class="brand">
+      <RouterLink to="/view_shop" class="brand" :aria-label="$t('navHome')">
         <div class="brand-icon">
           <img src="/Images/logo-removebg.png" alt="Chong Choul logo" class="brand-icon-image" />
         </div>
         <span>Chong Choul</span>
-      </div>
+      </RouterLink>
 
       <nav class="nav-links" :class="{ open: mobileMenuOpen }">
         <button
           v-for="item in resolvedNavItems"
-          :key="item.label"
+          :key="item.key"
+          type="button"
           class="btn-reset nav-link"
-          :class="{ active: activeNav === item.label }"
+          :class="{ active: activeNav === item.key }"
+          :aria-current="activeNav === item.key ? 'page' : undefined"
           @click="handleNavClick(item)"
         >
-          {{ item.label }}
+          {{ $t(item.labelKey) }}
         </button>
       </nav>
 
@@ -152,7 +152,7 @@ onBeforeUnmount(() => {
         class="btn-reset nav-toggle"
         :class="{ open: mobileMenuOpen }"
         @click="mobileMenuOpen = !mobileMenuOpen"
-        aria-label="Toggle navigation"
+:aria-label="$t('toggleNavigation')"
       >
         <span></span>
         <span></span>
@@ -168,7 +168,7 @@ onBeforeUnmount(() => {
             type="button"
             class="btn-reset notification-bell"
             :class="{ active: notificationMenuOpen || route.path.startsWith('/notifications') }"
-            aria-label="Notifications"
+:aria-label="$t('navNotifications')"
             @click.stop="toggleNotifications"
           >
             <i class="fa-solid fa-bell" aria-hidden="true"></i>
@@ -200,7 +200,7 @@ onBeforeUnmount(() => {
   top: 0;
   z-index: 220;
   background: #f9fbff;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e2e8f0;
   box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
 }
 
@@ -219,8 +219,9 @@ onBeforeUnmount(() => {
   gap: 12px;
   font-size: 22px;
   font-weight: 800;
-  color: #245bd4;
+  color: #2563eb;
   text-transform: none;
+  text-decoration: none;
 }
 
 .user-navbar .brand-icon {
@@ -330,13 +331,13 @@ onBeforeUnmount(() => {
   height: 18px;
   padding: 0 5px;
   border-radius: 999px;
-  background: #ef4444;
+  background: #dc2626;
   color: #fff;
   font-size: 0.68rem;
   font-weight: 800;
   line-height: 18px;
   text-align: center;
-  box-shadow: 0 6px 14px rgba(239, 68, 68, 0.32);
+  box-shadow: 0 6px 14px rgba(220, 38, 38, 0.32);
 }
 
 .notification-bell-popover {
@@ -395,7 +396,7 @@ onBeforeUnmount(() => {
   border-radius: 999px;
   background: #f1f5f9;
   border: 1px solid #dbe4ef;
-  color: #1e3a8a;
+  color: #0f172a;
   font-size: 1.05rem;
   font-weight: 700;
   line-height: 1;

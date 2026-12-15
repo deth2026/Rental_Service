@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SplashScreen from './components/SplashScreen.vue'
 import LocationPrompt from './components/LocationPrompt.vue'
+import ToastStack from './components/ToastStack.vue'
 import { hasLocationAccess, saveLocationAccess } from './utils/locationAccess'
 
 const router = useRouter()
@@ -50,12 +51,21 @@ onMounted(() => {
     return
   }
 
+  // The splash plays once per browser session, not on every refresh.
+  let seenSplash = false
+  try {
+    seenSplash = sessionStorage.getItem('splash_seen') === '1'
+    sessionStorage.setItem('splash_seen', '1')
+  } catch {
+    // Session storage unavailable — play the splash.
+  }
+
   setTimeout(() => {
     showSplash.value = false
     if (!locationGranted.value && !wasPromptDismissed()) {
       setTimeout(() => openLocationPrompt(), 300)
     }
-  }, 2500)
+  }, seenSplash ? 0 : 1800)
 })
 
 onBeforeUnmount(() => {
@@ -151,7 +161,10 @@ const goBack = () => {
 
 <template>
   <div id="app">
-    <SplashScreen :show="showSplash" :location-required="!locationGranted" />
+    <SplashScreen :show="showSplash" :location-required="false" />
+
+    <!-- One app-wide toast area so every role gets the same notifications. -->
+    <ToastStack />
 
     <LocationPrompt
       :show="showLocationPrompt"

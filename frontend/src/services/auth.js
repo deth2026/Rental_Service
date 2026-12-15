@@ -4,11 +4,9 @@ export const setSession = ({ token, user }) => {
   if (token) {
     localStorage.setItem('token', token);
     localStorage.setItem('auth_token', token);
-    console.log('[auth.js] Session set: token stored in localStorage');
   }
   if (user) {
     localStorage.setItem('user', JSON.stringify(user));
-    console.log('[auth.js] Session set: user stored in localStorage');
   }
 };
 

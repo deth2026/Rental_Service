@@ -36,7 +36,7 @@ class CouponController extends Controller
             $query->whereRaw('0 = 1');
         }
 
-        return response()->json($query->paginate(15));
+        return response()->json($query->paginate(min(max((int) $request->query('per_page', 15), 1), 500)));
     }
 
     private function isAdmin(Request $request): bool
@@ -77,6 +77,14 @@ class CouponController extends Controller
         }
 
         return $payload;
+    }
+
+    /** Admin: every coupon across all shops (the shop-scoped index returns none for admins). */
+    public function adminIndex()
+    {
+        $query = $this->hasShopColumn() ? Coupon::with('shop:id,name') : Coupon::query();
+
+        return response()->json($query->orderByDesc('id')->get());
     }
 
     public function store(Request $request)

@@ -14,21 +14,19 @@ import NotificationOwner from "./Notification_owner.vue";
 import api, { shopApi, vehicleApi } from "@/services/api";
 import { getSessionUser, logoutUser } from "@/services/auth";
 import { useNotifications } from "@/composables/useNotifications";
-import ToastStack from "@/components/ToastStack.vue";
 import LanguageSwitcher from "@/components/LanguageSwitcher.vue";
+import { useToast } from "@/composables/useToast";
+import "../../css/shop-dark.css";
 
 const { t, locale } = useI18n();
 
-// Toast notifications
 const router = useRouter();
 const logoUrl = "/Images/logo-removebg.png";
 const route = useRoute();
 const SHOP_DASHBOARD_THEME_KEY = "shop-dashboard-theme";
-const toast = ref({ show: false, message: "", type: "success" });
-const showToast = (message, type = "success") => {
-  toast.value = { show: true, message, type };
-  setTimeout(() => (toast.value.show = false), 3200);
-};
+// Toasts are rendered globally by ToastStack (App.vue)
+const { showToast: pushToast } = useToast();
+const showToast = (message, type = "success") => pushToast(message, type);
 
 const { unreadCount, loadNotifications } = useNotifications();
 let notificationPollTimer = null;
@@ -202,30 +200,17 @@ const displayInitials = computed(() => {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 });
 
-const userMenuTimer = ref(null);
-
-const clearUserMenuTimer = () => {
-  if (userMenuTimer.value) {
-    clearTimeout(userMenuTimer.value);
-    userMenuTimer.value = null;
-  }
-};
-
-const scheduleUserMenuAutoClose = () => {
-  clearUserMenuTimer();
-  userMenuTimer.value = setTimeout(() => {
+// Close the user menu when clicking anywhere outside of it
+const userBoxRef = ref(null);
+const onDocumentClick = (event) => {
+  if (!showUserMenu.value) return;
+  if (userBoxRef.value && !userBoxRef.value.contains(event.target)) {
     showUserMenu.value = false;
-    userMenuTimer.value = null;
-  }, 2000);
-};
-
-watch(showUserMenu, (isOpen) => {
-  if (isOpen) {
-    scheduleUserMenuAutoClose();
-  } else {
-    clearUserMenuTimer();
   }
-});
+};
+const onDocumentKeydown = (event) => {
+  if (event.key === "Escape") showUserMenu.value = false;
+};
 
 
 
@@ -268,32 +253,52 @@ onMounted(() => {
   loadStoredTheme();
   window.addEventListener("storage", refreshSessionUser);
   window.addEventListener("user-updated", refreshSessionUser);
+  document.addEventListener("click", onDocumentClick);
+  document.addEventListener("keydown", onDocumentKeydown);
 
   // Load all dashboard data in a single unified call (shop → vehicles → bookings → payments)
   loadDashboardData().catch(() => {});
 
-  // Load notifications on mount and poll every 30s for real-time updates
+  // Load notifications on mount, then poll silently every 15s for updates
   loadNotifications().catch(() => {});
   notificationPollTimer = setInterval(() => {
-    loadNotifications().catch(() => {});
+    loadNotifications(null, {}, { silent: true }).catch(() => {});
   }, 15000);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("storage", refreshSessionUser);
   window.removeEventListener("user-updated", refreshSessionUser);
-  clearUserMenuTimer();
+  document.removeEventListener("click", onDocumentClick);
+  document.removeEventListener("keydown", onDocumentKeydown);
 
   if (notificationPollTimer) {
     clearInterval(notificationPollTimer);
     notificationPollTimer = null;
   }
 });
-const categories = ["Car", "Moto", "Bike"];
+// Stored vehicle types — must match what the customer catalogue filters on (car / motorbike / bicycle)
+const categories = ["Car", "Motorbike", "Bicycle"];
 const statuses = ["Available", "Rented", "Maintenance"];
+const categoryLabelKeys = { Car: "car", Motorbike: "vehicleTypeMotorbike", Bicycle: "vehicleTypeBicycle" };
+const statusLabelKeys = { Available: "available", Rented: "rented", Maintenance: "maintenance" };
+// Map legacy/free-text types ("Moto", "Bike", "scooter"…) onto the canonical values
+const normalizeVehicleType = (raw) => {
+  const text = String(raw || "").trim().toLowerCase();
+  if (!text) return "";
+  if (text.includes("car") || text.includes("suv")) return "Car";
+  if (text.includes("bicy") || text === "bike") return "Bicycle";
+  if (["moto", "motor", "scooter"].some((k) => text.includes(k))) return "Motorbike";
+  return String(raw).trim();
+};
+const categoryLabel = (value) => {
+  const normalized = normalizeVehicleType(value);
+  return categoryLabelKeys[normalized] ? t(categoryLabelKeys[normalized]) : value || "—";
+};
+const statusLabel = (value) => (statusLabelKeys[value] ? t(statusLabelKeys[value]) : value || "—");
 const search = ref("");
-const categoryFilter = ref("All Categories");
-const statusFilter = ref("All Status");
+const categoryFilter = ref("all");
+const statusFilter = ref("all");
 const modal = ref(false);
 const editId = ref(null);
 const showLogoutModal = ref(false);
@@ -374,12 +379,15 @@ const shopForm = reactive({
   city_id: null,
   description: "",
   address: "",
+  phone: "",
   location: "",
   latitude: "",
   longitude: "",
   map_url: "",
   img_url: "",
 });
+// Map URL the modal was opened with — if it changes we let the backend recompute lat/lng
+const originalMapUrl = ref("");
 const cities = ref([]);
 const isLoadingShop = ref(false);
 
@@ -389,39 +397,39 @@ const shopImagePreview = ref("");
 const shopImageInputRef = ref(null);
 const isShopImageDragOver = ref(false);
 
-// Handle image upload
-const onShopImageChange = (event) => {
-  const file = event.target.files?.[0];
-  if (file) {
-    if (!file.type.startsWith("image/")) {
-      showToast("Please select a valid image file", "error");
-      return;
-    }
-    shopImageFile.value = file;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      shopForm.img_url = e.target?.result || "";
-      shopImagePreview.value = e.target?.result || "";
-    };
-    reader.readAsDataURL(file);
+// Handle image upload (shop cover + vehicle photo share the same 5 MB limit)
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const validateImageFile = (file) => {
+  if (!file) return false;
+  if (!String(file.type || "").startsWith("image/")) {
+    showToast(t("selectValidImageFile"), "error");
+    return false;
   }
+  if (file.size > MAX_IMAGE_BYTES) {
+    showToast(t("imageTooLarge5mb"), "error");
+    return false;
+  }
+  return true;
+};
+
+const setShopImageFile = (file) => {
+  if (!validateImageFile(file)) return;
+  shopImageFile.value = file;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    shopForm.img_url = e.target?.result || "";
+    shopImagePreview.value = e.target?.result || "";
+  };
+  reader.readAsDataURL(file);
+};
+
+const onShopImageChange = (event) => {
+  setShopImageFile(event.target.files?.[0]);
 };
 
 const onShopImageDrop = (event) => {
-  const file = event.dataTransfer?.files?.[0];
-  if (file && file.type.startsWith("image/")) {
-    if (!file.type.startsWith("image/")) {
-      showToast("Please select a valid image file", "error");
-      return;
-    }
-    shopImageFile.value = file;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      shopForm.img_url = e.target?.result || "";
-      shopImagePreview.value = e.target?.result || "";
-    };
-    reader.readAsDataURL(file);
-  }
+  isShopImageDragOver.value = false;
+  setShopImageFile(event.dataTransfer?.files?.[0]);
 };
 
 const triggerShopImagePicker = () => {
@@ -485,8 +493,11 @@ const fetchShop = async () => {
       router.push('/login');
       return;
     }
-    console.error("Error fetching shop:", error);
-    shop.value = null;
+    // Keep showing the owner's shop (from memory or cache) instead of the
+    // "create your shop" onboarding, and let the caller surface the error.
+    const cached = shop.value?.id ? shop.value : getCachedShop(Number(sessionUser.value?.id || 0));
+    shop.value = cached || null;
+    throw error;
   }
 };
 
@@ -531,10 +542,12 @@ const openShopModal = () => {
   shopForm.city_id = shop.value?.city_id || null;
   shopForm.description = shop.value?.description || "";
   shopForm.address = shop.value?.address || "";
+  shopForm.phone = shop.value?.phone || "";
   shopForm.location = shop.value?.location || "";
   shopForm.latitude = shop.value?.latitude || "";
   shopForm.longitude = shop.value?.longitude || "";
   shopForm.map_url = shop.value?.map_url || "";
+  originalMapUrl.value = shopForm.map_url;
   shopForm.img_url = shop.value?.img_url || "";
   // Reset image fields
   shopImageFile.value = null;
@@ -544,90 +557,75 @@ const openShopModal = () => {
 
 // Save shop
 const saveShop = async () => {
-  if (!shopForm.name) {
-    showToast("Please enter shop name", "error");
+  if (isLoadingShop.value) return;
+  if (!String(shopForm.name || "").trim()) {
+    showToast(t("shopNameRequired"), "error");
+    return;
+  }
+  if (!String(shopForm.address || "").trim()) {
+    showToast(t("shopAddressRequired"), "error");
     return;
   }
 
   isLoadingShop.value = true;
   try {
     const ownerId = Number(sessionUser.value?.id || getUserId());
-    let savedShop = null;
+    const isUpdate = Boolean(shop.value?.id);
+    // When the map link changed, don't send the old coordinates: the backend
+    // recomputes latitude/longitude from the new link (or the address).
+    const mapUrlChanged = (shopForm.map_url || "") !== (originalMapUrl.value || "");
+    const sendCoords = !mapUrlChanged && shopForm.latitude && shopForm.longitude;
 
-    // If an image file has been selected, use FormData to send multipart request
-    if (shopImageFile.value) {
-      const formData = new FormData();
-      formData.append("owner_id", ownerId);
-      formData.append("name", shopForm.name);
-      if (shopForm.city_id) {
-        formData.append("city_id", shopForm.city_id);
-      }
-      formData.append("description", shopForm.description);
-      formData.append("address", shopForm.address);
-      if (shopForm.location) formData.append("location", shopForm.location);
-      if (shopForm.latitude) formData.append("latitude", shopForm.latitude);
-      if (shopForm.longitude) formData.append("longitude", shopForm.longitude);
-      if (shopForm.map_url) formData.append("map_url", shopForm.map_url);
-      formData.append("status", "active");
-      // the backend expects the field name img_url
-      formData.append("img_url", shopImageFile.value);
-
-      if (shop.value?.id) {
-        // Update existing shop
-        const response = await api.post(`/shops/${shop.value.id}?_method=PUT`, formData, {
-          headers: { "Content-Type": "multipart/form-data" },
-        });
-        savedShop = response.data;
-        showToast("Shop updated successfully!", "success");
-      } else {
-        // Create new shop
-        const response = await api.post("/shops", formData, {
-          headers: { "Content-Type": "multipart/form-data" },
-        });
-        savedShop = response.data;
-        shop.value = response.data;
-        showToast("Shop created successfully!", "success");
-      }
-    } else {
-      // No image file - send as regular JSON payload
-      const payload = {
-        owner_id: ownerId,
-        name: shopForm.name,
-        city_id: shopForm.city_id || null,
-        description: shopForm.description,
-        address: shopForm.address,
-        location: shopForm.location || null,
-        latitude: shopForm.latitude || null,
-        longitude: shopForm.longitude || null,
-        map_url: shopForm.map_url || null,
-        status: "active",
-        img_url: shopForm.img_url || null,
-      };
-
-      if (shop.value?.id) {
-        // Update existing shop
-        const response = await api.put(`/shops/${shop.value.id}`, payload);
-        savedShop = response.data;
-        showToast("Shop updated successfully!", "success");
-      } else {
-        // Create new shop
-        const response = await api.post("/shops", payload);
-        savedShop = response.data;
-        shop.value = response.data;
-        showToast("Shop created successfully!", "success");
-      }
+    // Owners never send `status` — it is managed by the platform.
+    const fields = {
+      owner_id: ownerId,
+      name: String(shopForm.name).trim(),
+      city_id: shopForm.city_id || null,
+      description: shopForm.description || "",
+      address: String(shopForm.address).trim(),
+      phone: shopForm.phone || null,
+      location: shopForm.location || null,
+      map_url: shopForm.map_url || null,
+    };
+    if (sendCoords) {
+      fields.latitude = shopForm.latitude;
+      fields.longitude = shopForm.longitude;
     }
 
+    let response;
+    if (shopImageFile.value) {
+      const formData = new FormData();
+      Object.entries(fields).forEach(([key, value]) => {
+        if (value !== null && value !== undefined) formData.append(key, value);
+      });
+      // the backend expects the field name img_url
+      formData.append("img_url", shopImageFile.value);
+      const headers = { "Content-Type": "multipart/form-data" };
+      response = isUpdate
+        ? await api.post(`/shops/${shop.value.id}?_method=PUT`, formData, { headers })
+        : await api.post("/shops", formData, { headers });
+    } else {
+      const payload = { ...fields };
+      // Only keep an existing (non data:) image reference
+      if (shopForm.img_url && !String(shopForm.img_url).startsWith("data:")) {
+        payload.img_url = shopForm.img_url;
+      }
+      response = isUpdate
+        ? await api.put(`/shops/${shop.value.id}`, payload)
+        : await api.post("/shops", payload);
+    }
+
+    const savedShop = response?.data || null;
+    if (savedShop?.id) shop.value = savedShop;
+    showToast(isUpdate ? t("shopUpdatedSuccess") : t("shopCreatedSuccess"), "success");
+
     shopModal.value = false;
-    // Reset image related refs
     shopImageFile.value = null;
     shopImagePreview.value = "";
-    await fetchShop();
-    await loadOwnerShopName();
     form.shop = savedShop?.name || shop.value?.name || currentShopName.value;
-    
-    // Full dashboard data reload — fetches vehicles, bookings, payments for the new/updated shop
-    await loadDashboardData();
+
+    // Full dashboard reload — fetches shop, vehicles, bookings, payments
+    await loadDashboardData(true);
   } catch (error) {
     console.error("Error saving shop:", error);
     const validationErrors = error.response?.data?.errors;
@@ -636,8 +634,12 @@ const saveShop = async () => {
       : null;
     const errorMessage = Array.isArray(firstValidationError)
       ? firstValidationError[0]
-      : firstValidationError || error.response?.data?.message || "Failed to save shop. Please try again.";
+      : firstValidationError || error.response?.data?.message || t("shopSaveFailed");
     showToast(errorMessage, "error");
+    // "You already have a shop." — re-sync so the onboarding disappears
+    if (error.response?.status === 422 && !shop.value?.id) {
+      loadDashboardData(true).catch(() => {});
+    }
   } finally {
     isLoadingShop.value = false;
   }
@@ -741,20 +743,35 @@ const fetchShopRating = async () => {
 };
 
 // ─── Unified data loader (called once from onMounted) ───────
+const isLoadingVehicles = ref(false);
 const loadDashboardData = async (skipLoading = false) => {
   if (!skipLoading) isLoadingDashboard.value = true;
   dashboardError.value = null;
   try {
     // Step 1: Resolve shop first — everything depends on it
-    await initializeShopData();
-    
+    try {
+      await initializeShopData();
+    } catch (error) {
+      // Shop request failed (network/server). Keep any cached shop and show an error with Retry.
+      console.error("Error fetching shop:", error);
+      dashboardError.value = t("dashboardLoadFailed");
+    }
+
     const hasShop = Boolean(shop.value?.id);
-    
-    // Step 2: Fetch vehicles (requires shop)
+    if (!hasShop) {
+      vehicles.value = [];
+      bookings.value = [];
+      payments.value = [];
+    }
+
+    // Step 2: Fetch this shop's vehicles (requires shop)
     if (hasShop) {
-      const response = await vehicleApi.getAll();
-      const allVehicles = response.data.data || response.data || [];
+      isLoadingVehicles.value = true;
+      try {
       const shopId = Number(shop.value.id);
+      const response = await vehicleApi.getAll({ shop_id: shopId, per_page: 500 });
+      const rawVehicles = response.data?.data || response.data || [];
+      const allVehicles = Array.isArray(rawVehicles) ? rawVehicles : [];
       vehicles.value = allVehicles
         .filter((v) => Number(v.shop_id) === shopId)
         .map((v) => {
@@ -787,6 +804,12 @@ const loadDashboardData = async (skipLoading = false) => {
               normalizeVehicleImageUrl(v.image_url_full) || normalizeVehicleImageUrl(v.image_url || ""),
           };
         });
+      } catch (error) {
+        console.error("Error fetching vehicles:", error);
+        dashboardError.value = t("dashboardLoadFailed");
+      } finally {
+        isLoadingVehicles.value = false;
+      }
     }
     
     // Step 3: Fetch bookings (requires shop)
@@ -813,7 +836,7 @@ const loadDashboardData = async (skipLoading = false) => {
     }
   } catch (error) {
     console.error("Dashboard load error:", error);
-    dashboardError.value = "Failed to load dashboard data.";
+    dashboardError.value = t("dashboardLoadFailed");
   } finally {
     isLoadingDashboard.value = false;
   }
@@ -953,8 +976,14 @@ const resolveOwnerShop = async () => {
 };
 
 initializeShopData = async () => {
-  await fetchShop();
-  await loadOwnerShopName();
+  try {
+    await fetchShop();
+  } finally {
+    if (shop.value?.name) {
+      currentShopName.value = shop.value.name;
+      form.shop = currentShopName.value;
+    }
+  }
 };
 
 watch(
@@ -1006,11 +1035,11 @@ const formatDate = (dateStr) => {
 // Status icons
 const getStatusIcon = (status) => {
   if (status === "Available") {
-    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#10b981" stroke-width="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>';
+    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#16a34a" stroke-width="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>';
   } else if (status === "Rented") {
-    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#ef4444" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
+    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#dc2626" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
   } else if (status === "Maintenance") {
-    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#f59e0b" stroke-width="2.5"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>';
+    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#d97706" stroke-width="2.5"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>';
   }
   return "";
 };
@@ -1023,8 +1052,12 @@ const getStatusClass = (status) => {
   return "";
 };
 
+// Neutral local placeholder for vehicles without a photo (no third-party stock image)
 const sampleThumb =
-  "https://images.unsplash.com/photo-1549924231-f129b911e442?auto=format&fit=crop&w=900&q=80";
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 70"><rect width="100" height="70" fill="#f1f5f9"/><g fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M28 44h44l-4-12a4 4 0 0 0-4-3H36a4 4 0 0 0-4 3z"/><circle cx="36" cy="46" r="5"/><circle cx="64" cy="46" r="5"/></g></svg>',
+  );
 
 const today = computed(() => khTime().split(" ")[0]);
 const filteredVehicles = computed(() => {
@@ -1039,11 +1072,10 @@ const filteredVehicles = computed(() => {
       (v.plate && v.plate.toLowerCase().includes(s)) ||
       (v.type && v.type.toLowerCase().includes(s));
     const cOk =
-      categoryFilter.value === "All Categories" ||
-      v.category === categoryFilter.value ||
-      v.type === categoryFilter.value;
+      categoryFilter.value === "all" ||
+      normalizeVehicleType(v.type || v.category) === categoryFilter.value;
     const stOk =
-      statusFilter.value === "All Status" || v.status === statusFilter.value;
+      statusFilter.value === "all" || v.status === statusFilter.value;
     return sOk && cOk && stOk;
   });
 });
@@ -1103,7 +1135,7 @@ const newCustomers = computed(
 const averageRating = computed(() => {
   // Only show rating if shop has ratings
   if (!shopRating.value.total_ratings || shopRating.value.total_ratings === 0) {
-    return "- ";
+    return "—";
   }
   return String(shopRating.value.average_rating || "0");
 });
@@ -1122,11 +1154,12 @@ const openCreate = async () => {
   }
   if (!ownerShop?.id) {
     openShopModal();
-    showToast("Create your shop first, then add vehicles.", "error");
+    showToast(t("createShopFirstToAddVehicles"), "error");
     return;
   }
 
   editId.value = null;
+  originalVehicleImage.value = "";
   Object.assign(form, {
     name: "",
     type: categories[0] || "",
@@ -1151,9 +1184,10 @@ const openCreate = async () => {
 
 const openEdit = (v) => {
   editId.value = v.id;
+  originalVehicleImage.value = v.image || "";
   Object.assign(form, {
     name: v.name || "",
-    type: v.type || v.category || categories[0] || "",
+    type: normalizeVehicleType(v.type || v.category) || categories[0] || "",
     brand: v.brand || "",
     plate: v.plate || "",
     price: v.price || "",
@@ -1173,7 +1207,13 @@ const openEdit = (v) => {
   modal.value = true;
 };
 
+const isSavingVehicle = ref(false);
+const originalVehicleImage = ref("");
+// Fuel, transmission and rider options don't apply to bicycles
+const isBicycleForm = computed(() => normalizeVehicleType(form.type) === "Bicycle");
+
 const saveVehicle = async () => {
+  if (isSavingVehicle.value) return;
   const nameValue = String(form.name || "").trim();
   const typeValue = String(
     form.type || form.category || categories[0] || "",
@@ -1185,10 +1225,7 @@ const saveVehicle = async () => {
     form.price === null ||
     form.price === undefined
   ) {
-    showToast(
-      "Please fill in all required fields: Name, Category, and Price",
-      "error",
-    );
+    showToast(t("vehicleRequiredFields"), "error");
     return;
   }
 
@@ -1202,7 +1239,7 @@ const saveVehicle = async () => {
 
   if (!shopId) {
     openShopModal();
-    showToast("Create your shop first, then add vehicles.", "error");
+    showToast(t("createShopFirstToAddVehicles"), "error");
     return;
   }
 
@@ -1225,10 +1262,17 @@ const saveVehicle = async () => {
     rider_details: form.riderDetails,
     insurance_fee: normalizeOptionalNumber(form.insuranceFee),
     taxes_fee: normalizeOptionalNumber(form.taxesFee),
-    photos: form.image ? [form.image] : [],
-    previewUrl: form.image,
   };
+  // Only upload a photo when a new one was picked (data: URL); never re-send the stored URL
+  const hasNewPhoto = typeof form.image === "string" && form.image.startsWith("data:image/");
+  if (hasNewPhoto) {
+    payload.photos = [form.image];
+    payload.previewUrl = form.image;
+  } else if (!editId.value) {
+    payload.photos = [];
+  }
 
+  isSavingVehicle.value = true;
   try {
     if (editId.value) {
       // Update existing vehicle
@@ -1261,7 +1305,7 @@ const saveVehicle = async () => {
         };
       }
       modal.value = false;
-      showToast("Vehicle updated successfully!", "success");
+      showToast(t("vehicleUpdatedSuccess"), "success");
     } else {
       // Create new vehicle - wait for API response
       const response = await vehicleApi.create(payload);
@@ -1294,14 +1338,12 @@ const saveVehicle = async () => {
       });
 
       modal.value = false;
-      showToast("Vehicle created successfully!", "success");
+      showToast(t("vehicleCreatedSuccess"), "success");
     }
   } catch (error) {
     console.error("Error saving vehicle:", error);
-    console.error("Error response:", error.response);
-    console.error("Error response data:", error.response?.data);
 
-    let errorMessage = "Failed to save vehicle. Please try again.";
+    let errorMessage = t("vehicleSaveFailed");
 
     if (error.response) {
       // Server responded with error
@@ -1335,6 +1377,8 @@ const saveVehicle = async () => {
     }
 
     showToast(errorMessage, "error");
+  } finally {
+    isSavingVehicle.value = false;
   }
 };
 
@@ -1343,33 +1387,33 @@ const removeVehicle = async () => {
   try {
     await vehicleApi.delete(deleteId.value);
     vehicles.value = vehicles.value.filter((v) => v.id !== deleteId.value);
-    showToast("Vehicle deleted successfully!", "success");
+    showToast(t("vehicleDeletedSuccess"), "success");
   } catch (error) {
     console.error("Error deleting vehicle:", error);
-    showToast("Failed to delete vehicle. Please try again.", "error");
+    showToast(error.response?.data?.message || t("vehicleDeleteFailed"), "error");
   } finally {
     cancelDelete();
   }
 };
+const readVehiclePhoto = (file) => {
+  if (!validateImageFile(file)) return;
+  const reader = new FileReader();
+  reader.onload = (event) => {
+    form.image = event.target?.result || "";
+  };
+  reader.readAsDataURL(file);
+};
 const onPhotos = (e) => {
-  const file = e.target.files?.[0];
-  if (file) {
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      form.image = event.target?.result || "";
-    };
-    reader.readAsDataURL(file);
-  }
+  readVehiclePhoto(e.target.files?.[0]);
+  if (e.target) e.target.value = "";
 };
 const onPhotoDrop = (e) => {
-  const file = e.dataTransfer?.files?.[0];
-  if (file && file.type.startsWith("image/")) {
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      form.image = event.target?.result || "";
-    };
-    reader.readAsDataURL(file);
-  }
+  readVehiclePhoto(e.dataTransfer?.files?.[0]);
+};
+
+// Child sections (bookings, my shop, settings…) tell the layout data changed
+const onChildChanged = () => {
+  loadDashboardData(true).catch(() => {});
 };
 
 const iconSvg = (name) => {
@@ -1454,7 +1498,8 @@ const iconSvg = (name) => {
       <button
         class="sidebar-toggle"
         @click="isSidebarCollapsed = !isSidebarCollapsed"
-        :title="isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'"
+        :title="isSidebarCollapsed ? t('expandSidebar') : t('collapseSidebar')"
+        :aria-label="isSidebarCollapsed ? t('expandSidebar') : t('collapseSidebar')"
       >
         <span class="toggle-icon" :class="{ rotate: isSidebarCollapsed }">
           <svg
@@ -1505,7 +1550,8 @@ const iconSvg = (name) => {
           <button
             type="button"
             class="theme-toggle"
-            :title="isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'"
+            :title="isDarkMode ? t('switchToLightMode') : t('switchToDarkMode')"
+            :aria-label="isDarkMode ? t('switchToLightMode') : t('switchToDarkMode')"
             @click="toggleThemeMode"
           >
             <span
@@ -1517,13 +1563,13 @@ const iconSvg = (name) => {
           <button
             type="button"
             class="bell-btn notification-btn"
-            aria-label="Open notifications"
+:aria-label="t('openNotifications')"
             @click.stop="goToOwnerNotifications"
           >
             <span class="bell-icon" v-html="iconSvg('bell')"></span>
             <span v-if="badgeLabel" class="notification-count">{{ badgeLabel }}</span>
           </button>
-          <div class="user-box">
+          <div class="user-box" ref="userBoxRef">
             <div class="user-dropdown" @click="toggleUserMenu">
               <div class="avatar">
                 <img
@@ -1609,10 +1655,18 @@ const iconSvg = (name) => {
         </div>
       </header>
 
+      <div v-if="dashboardError && !isLoadingDashboard" class="dashboard-error-banner" role="alert">
+        <span>{{ dashboardError }}</span>
+        <button type="button" class="dashboard-retry-btn" @click="loadDashboardData()">{{ $t('retry') }}</button>
+      </div>
+
       <section v-if="active === 'dashboard'" class="shop-dash-section">
         <div v-if="isLoadingDashboard" class="shop-loading">
           <div class="shop-spinner"></div>
           <p>{{ $t('loadingYourDashboard') }}</p>
+        </div>
+        <div v-else-if="dashboardError && !shop?.id" class="shop-loading">
+          <p>{{ $t('dashboardLoadFailedHint') }}</p>
         </div>
         <ShopDashboard
           v-else
@@ -1624,6 +1678,7 @@ const iconSvg = (name) => {
           :is-loading="isLoadingDashboard"
           :recent-activity="histories"
           @create-shop="openShopModal"
+          @add-vehicle="active = 'vehicles'; openCreate()"
           @navigate="(section) => active = section"
         />
       </section>
@@ -1633,7 +1688,7 @@ const iconSvg = (name) => {
       </section>
 
       <section v-else-if="active === 'notifications'" class="notifications-view">
-        <NotificationOwner :shop-id="shop?.id" />
+        <NotificationOwner :shop-id="shop?.id" @navigate="(section) => active = section" />
       </section>
 
       <section v-else-if="active === 'reviews'" class="reviews-view">
@@ -1645,7 +1700,7 @@ const iconSvg = (name) => {
       </section>
 
       <section v-else-if="active === 'bookings'" class="bookings-view">
-        <Bookings />
+        <Bookings @changed="onChildChanged" />
       </section>
 
       <section v-else-if="active === 'vehicles'" class="panel">
@@ -1678,15 +1733,16 @@ const iconSvg = (name) => {
         <div class="filters">
           <input
             v-model="search"
-            placeholder="Search vehicle name or model or branch"
+            :placeholder="t('searchVehiclePlaceholder')"
+            :aria-label="t('searchVehiclePlaceholder')"
           />
-          <select v-model="categoryFilter">
-            <option>{{ $t('allCategories') }}</option>
-            <option v-for="c in categories" :key="c">{{ c }}</option>
+          <select v-model="categoryFilter" :aria-label="t('category')">
+            <option value="all">{{ $t('allCategories') }}</option>
+            <option v-for="c in categories" :key="c" :value="c">{{ categoryLabel(c) }}</option>
           </select>
-          <select v-model="statusFilter">
-            <option>{{ $t('allStatus') }}</option>
-            <option v-for="s in statuses" :key="s">{{ s }}</option>
+          <select v-model="statusFilter" :aria-label="t('status')">
+            <option value="all">{{ $t('allStatus') }}</option>
+            <option v-for="s in statuses" :key="s" :value="s">{{ statusLabel(s) }}</option>
           </select>
         </div>
         <div class="table-wrap">
@@ -1709,7 +1765,7 @@ const iconSvg = (name) => {
                 <td>
                   <img
                     :src="v.image || sampleThumb"
-                    alt="Vehicle"
+                    :alt="v.name || t('vehicle')"
                     @error="$event.target.src = sampleThumb"
                     style="
                       width: 50px;
@@ -1728,25 +1784,25 @@ const iconSvg = (name) => {
                     {{ v.name }}
                   </span>
                 </td>
-                <td>{{ v.category }}</td>
+                <td>{{ categoryLabel(v.type || v.category) }}</td>
                 <td>{{ v.plate }}</td>
                 <td>{{ v.total_vehicles ?? 1 }}</td>
                 <td>${{ v.price }}</td>
                 <td>
                   <span :class="['status-badge', getStatusClass(v.status)]">
                     <span v-html="getStatusIcon(v.status)"></span>
-                    {{ v.status }}
+                    {{ statusLabel(v.status) }}
                   </span>
                 </td>
                 <td>{{ formatDate(v.createdAt) }}</td>
                 <td>
-                  <button @click="openEdit(v)" title="Edit">
+                  <button @click="openEdit(v)" :title="t('edit')" :aria-label="t('edit')">
                     <svg
                       viewBox="0 0 24 24"
                       width="16"
                       height="16"
                       fill="none"
-                      stroke="#000000"
+                      stroke="currentColor"
                       stroke-width="2"
                       stroke-linecap="round"
                       stroke-linejoin="round"
@@ -1760,14 +1816,15 @@ const iconSvg = (name) => {
                   <button
                     class="danger"
                     @click="confirmDelete(v)"
-                    title="Delete"
+                    :title="t('delete')"
+                    :aria-label="t('delete')"
                   >
                     <svg
                       viewBox="0 0 24 24"
                       width="16"
                       height="16"
                       fill="none"
-                      stroke="#000000"
+                      stroke="currentColor"
                       stroke-width="2"
                       stroke-linecap="round"
                       stroke-linejoin="round"
@@ -1779,8 +1836,11 @@ const iconSvg = (name) => {
                   </button>
                 </td>
               </tr>
-              <tr v-if="filteredVehicles.length === 0">
-                <td colspan="8" class="empty">{{ $t('noVehiclesYet') }}</td>
+              <tr v-if="isLoadingVehicles && vehicles.length === 0">
+                <td colspan="9" class="empty">{{ $t('loading') }}</td>
+              </tr>
+              <tr v-else-if="filteredVehicles.length === 0">
+                <td colspan="9" class="empty">{{ vehicles.length ? $t('noVehiclesMatchFilters') : $t('noVehiclesYet') }}</td>
               </tr>
             </tbody>
           </table>
@@ -1788,11 +1848,11 @@ const iconSvg = (name) => {
       </section>
 
       <section v-else-if="active === 'my-shop'" class="my-shop-view">
-        <MyShop />
+        <MyShop @changed="onChildChanged" @navigate="(section) => active = section" />
       </section>
 
       <section v-else-if="active === 'settings'" class="settings-view">
-        <Setting />
+        <Setting @changed="onChildChanged" />
       </section>
     </main>
 
@@ -1800,8 +1860,8 @@ const iconSvg = (name) => {
       <div class="add-vehicle-modal">
         <!-- Header -->
         <div class="add-vehicle-header">
-          <h2>{{ editId ? "Edit Vehicle" : "Add New Vehicle" }}</h2>
-          <button class="close-btn" @click="modal = false">
+          <h2>{{ editId ? $t('editVehicle') : $t('addNewVehicle') }}</h2>
+          <button class="close-btn" @click="modal = false" :aria-label="t('close')">
             <svg
               viewBox="0 0 24 24"
               width="20"
@@ -1844,9 +1904,7 @@ const iconSvg = (name) => {
                   <label>{{ $t('category') }}</label>
                   <select v-model="form.type">
                     <option value="" disabled>{{ $t('selectCategory') }}</option>
-                    <option>{{ $t('car') }}</option>
-                    <option>{{ $t('moto') }}</option>
-                    <option>{{ $t('bike') }}</option>
+                    <option v-for="c in categories" :key="c" :value="c">{{ categoryLabel(c) }}</option>
                   </select>
                 </div>
                 <div class="form-group">
@@ -1859,17 +1917,17 @@ const iconSvg = (name) => {
               </div>
             </div>
             <!-- Vehicle Information -->
-            <div class="form-card" v-if="form.category !== 'Bike'">
+            <div class="form-card" v-if="!isBicycleForm">
               <h3 class="card-title">{{ $t('booking') }}</h3>
               <div class="form-group">
 
                   <label>{{ $t('riderDetails') }}</label>
                   <select v-model="form.riderDetails">
                     <option value="" disabled>{{ $t('selectRiderDetails') }}</option>
-                    <option>{{ $t('oneRider') }}</option>
-                    <option>{{ $t('twoRiders') }}</option>
-                    <option>{{ $t('threeRiders') }}</option>
-                    <option>{{ $t('fourRiders') }}</option>
+                    <option value="1 Rider">{{ $t('oneRider') }}</option>
+                    <option value="2 Riders">{{ $t('twoRiders') }}</option>
+                    <option value="3 Riders">{{ $t('threeRiders') }}</option>
+                    <option value="4+ Riders">{{ $t('fourRiders') }}</option>
                   </select>
               </div>
               <div class="form-row">
@@ -1900,22 +1958,22 @@ const iconSvg = (name) => {
                   <label>{{ $t('plateNumber') }}</label>
                   <input v-model="form.plate" placeholder="e.g. ABC-1234" />
                 </div>
-                <div class="form-group" v-if="form.category !== 'Bike'">
+                <div class="form-group" v-if="!isBicycleForm">
                   <label>{{ $t('fuelType') }}</label>
                   <select v-model="form.fuel">
                     <option value="" disabled>{{ $t('selectFuel') }}</option>
-                    <option>{{ $t('petrol') }}</option>
-                    <option>{{ $t('diesel') }}</option>
-                    <option>{{ $t('electric') }}</option>
-                    <option>{{ $t('hybrid') }}</option>
+                    <option value="Petrol">{{ $t('petrol') }}</option>
+                    <option value="Diesel">{{ $t('diesel') }}</option>
+                    <option value="Electric">{{ $t('electric') }}</option>
+                    <option value="Hybrid">{{ $t('hybrid') }}</option>
                   </select>
                 </div>
-                <div class="form-group" v-if="form.category !== 'Bike'">
+                <div class="form-group" v-if="!isBicycleForm">
                   <label>{{ $t('transmission') }}</label>
                   <select v-model="form.transmission">
                     <option value="" disabled>{{ $t('selectTransmission') }}</option>
-                    <option>{{ $t('automatic') }}</option>
-                    <option>{{ $t('manual') }}</option>
+                    <option value="Automatic">{{ $t('automatic') }}</option>
+                    <option value="Manual">{{ $t('manual') }}</option>
                   </select>
                 </div>
               </div>
@@ -1946,9 +2004,7 @@ const iconSvg = (name) => {
                 <div class="form-group">
                   <label>{{ $t('status') }}</label>
                   <select v-model="form.status">
-                    <option>{{ $t('available') }}</option>
-                    <option>{{ $t('rented') }}</option>
-                    <option>{{ $t('maintenance') }}</option>
+                    <option v-for="st in statuses" :key="st" :value="st">{{ statusLabel(st) }}</option>
                   </select>
                 </div>
               </div>
@@ -1970,6 +2026,7 @@ const iconSvg = (name) => {
                 <input
                   ref="photoInput"
                   type="file"
+                  accept="image/*"
                   @change="onPhotos"
                   style="display: none"
                 />
@@ -2014,7 +2071,7 @@ const iconSvg = (name) => {
               <line x1="18" y1="6" x2="6" y2="18"></line>
               <line x1="6" y1="6" x2="18" y2="18"></line>
             </svg>{{ $t('cancel') }}</button>
-          <button class="store-btn" @click="saveVehicle">
+          <button class="store-btn" @click="saveVehicle" :disabled="isSavingVehicle" :aria-busy="isSavingVehicle">
             <svg
               viewBox="0 0 24 24"
               width="16"
@@ -2029,15 +2086,10 @@ const iconSvg = (name) => {
               <polyline points="17 21 17 13 7 13 7 21"></polyline>
               <polyline points="7 3 7 8 15 8"></polyline>
             </svg>
-            {{ editId ? "Update Vehicle" : "Store Vehicle" }}
+            {{ isSavingVehicle ? $t('saving') : editId ? $t('updateVehicle') : $t('storeVehicle') }}
           </button>
         </div>
       </div>
-    </div>
-
-    <!-- Toast Notification -->
-    <div v-if="toast.show" :class="['toast', toast.type]">
-      {{ toast.message }}
     </div>
 
     <!-- Delete Confirmation Modal -->
@@ -2053,7 +2105,7 @@ const iconSvg = (name) => {
             width="48"
             height="48"
             fill="none"
-            stroke="#e74c3c"
+            stroke="#dc2626"
             stroke-width="2"
             stroke-linecap="round"
             stroke-linejoin="round"
@@ -2069,7 +2121,7 @@ const iconSvg = (name) => {
         <h3 class="delete-title">{{ $t('deleteVehicle') }}</h3>
         <p class="delete-message">{{ $t('deleteVehicleConfirm') }}</p>
         <p class="delete-vehicle-name">{{ deleteVehicleName }}</p>
-        <p class="delete-warning">{{ $t('thisActionCannotBeUndoneAllAssociatedDataMaintenanceHistoryDocumentsPhotosAssignmentsWillBePermanentlyRemoved') }}</p>
+        <p class="delete-warning">{{ $t('deleteVehicleWarning') }}</p>
         <div class="delete-actions">
           <button class="delete-cancel-btn" @click="cancelDelete">{{ $t('cancel') }}</button>
           <button class="delete-confirm-btn" @click="removeVehicle">{{ $t('delete') }}</button>
@@ -2090,7 +2142,7 @@ const iconSvg = (name) => {
             height="40"
             viewBox="0 0 24 24"
             fill="none"
-            stroke="#f59e0b"
+            stroke="#d97706"
             stroke-width="2"
           >
             <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
@@ -2119,10 +2171,10 @@ const iconSvg = (name) => {
       <div class="shop-modal">
         <div class="shop-modal-header">
           <div>
-            <h2>{{ shop ? "Edit Shop" : "Create New Shop" }}</h2>
+            <h2>{{ shop?.id ? $t('editShop') : $t('createNewShop') }}</h2>
             <p class="shop-modal-sub">{{ $t('addANewRentalShopPendingApprovalByDefault') }}</p>
           </div>
-          <button class="close-btn" @click="shopModal = false">
+          <button class="close-btn" @click="shopModal = false" :aria-label="t('close')">
             <svg
               viewBox="0 0 24 24"
               width="20"
@@ -2174,7 +2226,7 @@ const iconSvg = (name) => {
               </div>
               <div class="shop-preview-status">
                 <span>{{ $t('status') }}</span>
-                <strong>{{ shop?.status || "Draft" }}</strong>
+                <strong>{{ shop?.status || $t('statusNewShop') }}</strong>
               </div>
             </article>
 
@@ -2189,7 +2241,7 @@ const iconSvg = (name) => {
               <input
                 ref="shopImageInputRef"
                 type="file"
-                accept="image/png,image/jpeg,image/webp"
+                accept="image/*"
                 class="visually-hidden"
                 @change="onShopImageChange"
               />
@@ -2242,11 +2294,11 @@ const iconSvg = (name) => {
                       class="rounded-input"
                       v-model="shopForm.name"
                       type="text"
-                      placeholder="e.g. Berlin Elite Rentals"
+                      :placeholder="t('shopNamePlaceholder')"
                     />
                   </label>
                   <label class="field">
-                    <span>{{ $t('address') }}</span>
+                    <span>{{ $t('address') }} *</span>
                     <input
                       class="rounded-input"
                       v-model="shopForm.address"
@@ -2322,13 +2374,12 @@ const iconSvg = (name) => {
             :disabled="isLoadingShop"
           >
             {{
-              isLoadingShop ? "Saving..." : shop ? "Update Shop" : "Create Shop"
+              isLoadingShop ? $t('saving') : shop?.id ? $t('updateShop') : $t('createShop')
             }}
           </button>
         </div>
       </div>
     </div>
-    <ToastStack />
   </div>
 </template>
 
@@ -2378,42 +2429,37 @@ const iconSvg = (name) => {
   }
 }
 
-.toast {
-  position: fixed;
-  bottom: 20px;
-  right: 20px;
-  padding: 14px 20px;
-  border-radius: 8px;
-  color: #0f172a;
+.dashboard-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 16px 24px 0;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 0.9rem;
   font-weight: 500;
-  font-size: 14px;
-  z-index: 9999;
-  animation: slideIn 0.3s ease;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  min-width: 200px;
 }
 
-.toast.success {
-  background: #d1fae5;
-  border-left: 4px solid #10b981;
+.dashboard-retry-btn {
+  flex-shrink: 0;
+  padding: 8px 16px;
+  border: 1px solid #dc2626;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #dc2626;
+  font-weight: 600;
+  cursor: pointer;
 }
 
-.toast.error {
-  background: #fee2e2;
-  border-left: 4px solid #ef4444;
+.dashboard-retry-btn:hover {
+  background: #dc2626;
+  color: #ffffff;
 }
 
-@keyframes slideIn {
-  from {
-    transform: translateX(100%);
-    opacity: 0;
-  }
-
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
 
 .status-badge {
   display: inline-flex;
@@ -2436,7 +2482,7 @@ const iconSvg = (name) => {
 }
 
 .status-badge.status-maintenance {
-  background: #fef3c7;
+  background: #fffbeb;
   color: #92400e;
 }
 
@@ -2451,12 +2497,12 @@ const iconSvg = (name) => {
 }
 
 .status-badge.maintenance {
-  background: #fef3c7;
+  background: #fffbeb;
   color: #92400e;
 }
 
 .edit-btn {
-  background: #3b82f6;
+  background: #2563eb;
   color: white;
   border: none;
   padding: 6px 12px;
@@ -2470,7 +2516,7 @@ const iconSvg = (name) => {
 }
 
 .delete-btn {
-  background: #ef4444;
+  background: #dc2626;
   color: white;
   border: none;
   padding: 6px 12px;
@@ -2506,7 +2552,7 @@ const iconSvg = (name) => {
 }
 
 .save-btn {
-  background: #10b981;
+  background: #16a34a;
   color: white;
   border: none;
   padding: 12px 24px;
@@ -2516,7 +2562,7 @@ const iconSvg = (name) => {
 }
 
 .save-btn:hover {
-  background: #059669;
+  background: #16a34a;
 }
 
 .page {
@@ -2870,7 +2916,7 @@ const iconSvg = (name) => {
 .topbar-icon {
   width: 20px;
   height: 20px;
-  color: #1f2937;
+  color: #1e293b;
   display: inline-flex;
   align-items: center;
 }
@@ -2912,8 +2958,8 @@ const iconSvg = (name) => {
 }
 
 .theme-toggle:hover {
-  background: #eef2ff;
-  border-color: #c7d2fe;
+  background: #eff6ff;
+  border-color: #bfdbfe;
   color: #1d4ed8;
   transform: translateY(-1px);
   box-shadow: 0 10px 22px rgba(59, 130, 246, 0.12);
@@ -2978,7 +3024,7 @@ const iconSvg = (name) => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #ef4444;
+  background: #dc2626;
   border: 2px solid #fff;
   pointer-events: none;
 }
@@ -3175,7 +3221,7 @@ const iconSvg = (name) => {
 }
 
 .dropdown-item:hover svg {
-  color: #3b82f6;
+  color: #2563eb;
 }
 
 .dashboard-view {
@@ -3288,11 +3334,11 @@ const iconSvg = (name) => {
 
 .icon-sky {
   background: #e0f2fe;
-  color: #0284c7;
+  color: #0ea5e9;
 }
 
 .icon-orange {
-  background: #ffedd5;
+  background: #fffbeb;
   color: #d97706;
 }
 
@@ -3327,7 +3373,7 @@ const iconSvg = (name) => {
 }
 
 .activity-row small {
-  color: #6b7280;
+  color: #64748b;
   font-size: 12px;
 }
 
@@ -3394,7 +3440,7 @@ button {
 }
 
 .danger {
-  background: #ef4444;
+  background: #dc2626;
   color: #fff;
 }
 
@@ -3471,7 +3517,7 @@ label {
   align-items: center;
   justify-content: space-between;
   padding: 14px 18px 8px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e2e8f0;
 }
 
 .modal-title {
@@ -4381,7 +4427,7 @@ textarea {
 
 .delete-vehicle-name {
   font-size: 14px;
-  color: #e74c3c;
+  color: #dc2626;
   font-weight: 600;
   margin: 0 0 16px;
   padding: 8px 16px;
@@ -4424,7 +4470,7 @@ textarea {
 .delete-confirm-btn {
   padding: 12px 24px;
   border: none;
-  background: #e74c3c;
+  background: #dc2626;
   border-radius: 8px;
   font-size: 14px;
   font-weight: 600;
@@ -4569,7 +4615,7 @@ textarea {
   display: block;
   font-size: 0.82rem;
   font-weight: 600;
-  color: #374151;
+  color: #334155;
   margin-bottom: 5px;
   letter-spacing: -0.01em;
 }
@@ -4582,7 +4628,7 @@ textarea {
   border: 1.5px solid #e5e9ef;
   border-radius: 10px;
   font-size: 0.92rem;
-  color: #1f2937;
+  color: #1e293b;
   background: #fafbfc;
   transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
   box-sizing: border-box;
@@ -4600,9 +4646,9 @@ textarea {
 .form-group select:focus,
 .form-group textarea:focus {
   outline: none;
-  border-color: #6366f1;
+  border-color: #2563eb;
   background: #ffffff;
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.08);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.08);
 }
 
 .form-group input::placeholder,
@@ -4655,7 +4701,7 @@ textarea {
 }
 
 .photo-upload-area:hover {
-  border-color: #818cf8;
+  border-color: #60a5fa;
   background: #f0f2ff;
   border-style: solid;
 }
@@ -4732,7 +4778,7 @@ textarea {
   border-radius: 10px;
   font-size: 14px;
   font-weight: 500;
-  color: #6b7280;
+  color: #64748b;
   cursor: pointer;
   transition: all 0.2s ease;
   display: inline-flex;
@@ -4742,14 +4788,14 @@ textarea {
 
 .discard-btn:hover {
   border-color: #d1d9e6;
-  color: #374151;
-  background: #f9fafb;
+  color: #334155;
+  background: #f8fafc;
 }
 
 .store-btn {
   padding: 10px 24px;
   border: none;
-  background: #1f2937;
+  background: #1e293b;
   border-radius: 10px;
   font-size: 14px;
   font-weight: 600;
@@ -4764,7 +4810,7 @@ textarea {
 }
 
 .store-btn:hover {
-  background: #111827;
+  background: #0f172a;
   transform: translateY(-1px);
 }
 
@@ -4779,7 +4825,7 @@ textarea {
   border-radius: 10px;
   font-size: 14px;
   font-weight: 500;
-  color: #6b7280;
+  color: #64748b;
   cursor: pointer;
   transition: all 0.2s ease;
   display: inline-flex;
@@ -4789,8 +4835,8 @@ textarea {
 
 .cancel-btn-modal:hover {
   border-color: #d1d9e6;
-  color: #374151;
-  background: #f9fafb;
+  color: #334155;
+  background: #f8fafc;
 }
 
 @media (max-width: 768px) {
@@ -5049,7 +5095,7 @@ textarea {
   margin: 0;
   font-size: 1.15rem;
   font-weight: 700;
-  color: #1f2937;
+  color: #1e293b;
 }
 
 .shop-preview-info p {
@@ -5078,7 +5124,7 @@ textarea {
   padding: 10px 16px;
   border-radius: 16px;
   background: #f5f6fb;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   font-size: 0.85rem;
   color: #475569;
 }
@@ -5127,7 +5173,7 @@ textarea {
 }
 
 .upload-dropzone {
-  border: 2px dashed rgba(249, 115, 22, 0.6);
+  border: 2px dashed rgba(37, 99, 235, 0.6);
   border-radius: 18px;
   padding: 28px;
   text-align: center;
@@ -5143,8 +5189,8 @@ textarea {
 }
 
 .upload-dropzone.is-active {
-  border-color: #f97316;
-  background: #fff3e0;
+  border-color: #2563eb;
+  background: #eff6ff;
 }
 
 .upload-preview {
@@ -5240,8 +5286,8 @@ textarea {
 .field select:focus,
 .field textarea:focus {
   outline: none;
-  border-color: #f97316;
-  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.15);
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
 }
 
 .visually-hidden {
@@ -5268,16 +5314,16 @@ textarea {
   padding: 12px 28px;
   border: none;
   border-radius: 999px;
-  background: #f97316;
+  background: #2563eb;
   color: #fff;
   font-weight: 600;
   cursor: pointer;
   transition: background 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
-  box-shadow: 0 10px 25px rgba(249, 115, 22, 0.25);
+  box-shadow: 0 10px 25px rgba(37, 99, 235, 0.25);
 }
 
 .save-shop-btn:hover:not(:disabled) {
-  background: #ea580c;
+  background: #1d4ed8;
   transform: translateY(-1px);
 }
 
@@ -5339,7 +5385,7 @@ textarea {
   position: absolute;
   top: 4px;
   right: 4px;
-  background: #ef4444;
+  background: #dc2626;
   color: #fff;
   font-size: 0.7rem;
   padding: 2px 6px;
@@ -5348,23 +5394,23 @@ textarea {
 }
 
 .page.dark-theme {
-  background: #060f1d;
+  background: #0f172a;
   color: #e2e8f0;
 }
 
 .page.dark-theme .main {
-  background: linear-gradient(180deg, #081120 0%, #0f172a 100%);
+  background: #0f172a;
 }
 
 .page.dark-theme .sidebar {
-  background: #071121;
-  color: #bfd0ee;
-  border-right-color: #182742;
+  background: #0f172a;
+  color: #cbd5e1;
+  border-right-color: #1e293b;
 }
 
 .page.dark-theme .sidebar-toggle {
-  background: #121d31;
-  border-color: #24344f;
+  background: #1e293b;
+  border-color: #334155;
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
 }
 
@@ -5373,7 +5419,7 @@ textarea {
 .page.dark-theme .menu-label,
 .page.dark-theme .sidebar-profile-btn,
 .page.dark-theme .sidebar-user-info p {
-  color: #9fb2d4;
+  color: #94a3b8;
 }
 
 .page.dark-theme .sidebar-user-info strong,
@@ -5384,18 +5430,18 @@ textarea {
 }
 
 .page.dark-theme .menu-item:hover {
-  background: #102142;
+  background: rgba(59, 130, 246, 0.12);
   color: #f8fafc;
 }
 
   .page.dark-theme .menu-item.active {
-    background: #12264c;
+    background: rgba(59, 130, 246, 0.18);
   }
 
 
 .page.dark-theme .topbar {
-  background: rgba(10, 18, 32, 0.95);
-  border-bottom-color: #20314b;
+  background: rgba(15, 23, 42, 0.96);
+  border-bottom-color: #1e293b;
   box-shadow: 0 14px 30px rgba(0, 0, 0, 0.28);
 }
 
@@ -5430,27 +5476,27 @@ textarea {
 }
 
 .page.dark-theme .theme-toggle {
-  background: #111b2f;
-  border-color: #24344f;
+  background: #1e293b;
+  border-color: #334155;
   color: #dbeafe;
 }
 
 .page.dark-theme .theme-toggle:hover {
-  background: #18253d;
-  border-color: #36527d;
+  background: #334155;
+  border-color: #475569;
   color: #ffffff;
 }
 
 .page.dark-theme .bell-btn {
-  background: #111b2f;
-  border-color: #24344f;
+  background: #1e293b;
+  border-color: #334155;
   color: #cbd5e1;
 }
 
 .page.dark-theme .bell-btn:hover,
 .page.dark-theme .user-dropdown:hover {
-  background: #162235;
-  border-color: #31445f;
+  background: #334155;
+  border-color: #475569;
   color: #f8fafc;
 }
 
@@ -5473,8 +5519,8 @@ textarea {
 .page.dark-theme .delete-modal,
 .page.dark-theme .shop-modal,
 .page.dark-theme .form-card {
-  background: #111a2d;
-  border-color: #22314a;
+  background: #1e293b;
+  border-color: #334155;
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.28);
 }
 
@@ -5483,12 +5529,12 @@ textarea {
 .page.dark-theme .shop-modal-footer,
 .page.dark-theme .add-vehicle-header,
 .page.dark-theme .add-vehicle-footer {
-  background: #0d1627;
-  border-color: #22314a;
+  background: #1e293b;
+  border-color: #334155;
 }
 
 .page.dark-theme .dropdown-divider {
-  background: #22314a;
+  background: #334155;
 }
 
 .page.dark-theme table {
@@ -5500,7 +5546,7 @@ textarea {
 }
 
 .page.dark-theme tbody tr {
-  border-bottom-color: #1f2b40;
+  border-bottom-color: #334155;
 }
 
 .page.dark-theme tbody tr:hover {
@@ -5512,9 +5558,9 @@ textarea {
 .page.dark-theme textarea,
 .page.dark-theme .rounded-input,
 .page.dark-theme .shop-name-input[readonly] {
-  background: #0b1322;
+  background: #0f172a;
   color: #e2e8f0;
-  border-color: #22314a;
+  border-color: #334155;
 }
 
 .page.dark-theme input:not([type="checkbox"]):not([type="radio"]):not([type="file"])::placeholder,
@@ -5526,12 +5572,12 @@ textarea {
 .page.dark-theme select:focus,
 .page.dark-theme textarea:focus,
 .page.dark-theme .rounded-input:focus {
-  border-color: #3b82f6;
+  border-color: #2563eb;
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
 }
 
 .page.dark-theme .delete-icon-wrapper {
-  background: rgba(239, 68, 68, 0.12);
+  background: rgba(220, 38, 38, 0.12);
 }
 
 .page.dark-theme .delete-title,
@@ -5540,19 +5586,19 @@ textarea {
 }
 
 .page.dark-theme .delete-cancel-btn {
-  background: #111a2d;
-  border-color: #2a3953;
+  background: #1e293b;
+  border-color: #334155;
 }
 
 .page.dark-theme .delete-cancel-btn:hover {
-  background: #172236;
-  border-color: #3b4d69;
+  background: #334155;
+  border-color: #475569;
   color: #ffffff;
 }
 
 .page.dark-theme .delete-vehicle-name {
-  background: rgba(239, 68, 68, 0.14);
-  color: #fda4af;
+  background: rgba(220, 38, 38, 0.14);
+  color: #fca5a5;
 }
 
 @media (max-width: 700px) {

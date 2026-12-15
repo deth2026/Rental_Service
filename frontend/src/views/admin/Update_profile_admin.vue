@@ -120,29 +120,6 @@
           </div>
         </div>
 
-        <!-- Email Notifications Section -->
-        <div class="email-notifications-card">
-          <div class="notification-header">
-            <div class="notification-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/>
-                <polyline points="22,6 12,13 2,6"/>
-              </svg>
-            </div>
-            <span class="badge-enabled">{{ $t('enabled') }}</span>
-          </div>
-          <h3 class="card-title">{{ $t('emailNotifications') }}</h3>
-          <div class="notification-row">
-            <div class="notification-info">
-              <span class="notification-title">{{ $t('receiveEmailUpdates') }}</span>
-              <span class="notification-desc">{{ $t('emailNotificationDesc') }}</span>
-            </div>
-            <label class="toggle-switch">
-              <input type="checkbox" v-model="emailNotificationsEnabled" />
-              <span class="toggle-slider"></span>
-            </label>
-          </div>
-        </div>
     </section>
   </template>
 
@@ -157,7 +134,7 @@ const router = useRouter();
 
 const formData = reactive({
   fullName: '',
-  jobTitle: 'Super Admin',
+  jobTitle: '',
   email: '',
   phone: '',
   bio: '',
@@ -169,8 +146,6 @@ const userId = ref(null);
 const lastUpdated = ref(null);
 const loading = ref(false);
 const removingPhoto = ref(false);
-const emailNotificationsEnabled = ref(false);
-const twoFactorEnabled = ref(false);
 const message = reactive({ type: '', text: '' });
 const fileInput = ref(null);
 
@@ -209,25 +184,6 @@ const setMessage = (type, text) => {
   message.text = text;
 };
 
-const handleLogout = async () => {
-  try {
-    const token = localStorage.getItem('auth_token');
-    await fetch(`${API_BASE}/users/logout`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: 'application/json',
-      },
-    });
-  } catch (error) {
-    console.error('Logout error:', error);
-  } finally {
-    localStorage.removeItem('auth_token');
-    localStorage.removeItem('user');
-    router.push('/login');
-  }
-};
-
 const loadProfile = async () => {
   const token = localStorage.getItem('auth_token');
   if (!token) {
@@ -253,9 +209,7 @@ const loadProfile = async () => {
     }
 
     const data = await res.json();
-    console.log('Full loadProfile response:', data);
     const user = data.user || {};
-    console.log('User from loadProfile:', user);
 
     if (!user || !user.id) {
       throw new Error('Unable to identify user. Please refresh the page and try again.');
@@ -263,18 +217,13 @@ const loadProfile = async () => {
 
     userId.value = user.id;
     formData.fullName = user.name || '';
-    formData.jobTitle = user.job_title || user.role || 'Super Admin';
+    formData.jobTitle = user.job_title || '';
     formData.email = user.email || '';
     formData.phone = user.phone || '';
     formData.bio = user.bio || '';
     
-    console.log('User data loaded:', {
-      profile_picture: user.profile_picture,
-      avatar_url: user.avatar_url
-    });
     
     photoPreview.value = resolveImageUrl(user.profile_picture) || user.avatar_url || '';
-    console.log('Photo preview set to:', photoPreview.value);
     
     // Update localStorage with fresh data
     localStorage.setItem('user', JSON.stringify(user));
@@ -282,8 +231,6 @@ const loadProfile = async () => {
     
     lastUpdated.value = user.updated_at;
     
-    // Debug log
-    console.log('Profile loaded successfully, userId:', userId.value);
   } catch (error) {
     console.error('Error loading profile:', error);
     setMessage('error', error.message || 'Failed to load profile. Please refresh the page.');
@@ -296,16 +243,11 @@ const triggerFileDialog = () => {
 
 const onFileChange = (event) => {
   const file = event.target.files?.[0];
-  if (!file) {
-    console.log('No file selected');
-    return;
-  }
-  console.log('File selected:', file.name, file.type, file.size);
+  if (!file) return;
   photoFile.value = file;
   const reader = new FileReader();
   reader.onload = (e) => {
     photoPreview.value = e.target?.result || '';
-    console.log('Preview generated');
   };
   reader.readAsDataURL(file);
 };
@@ -338,17 +280,9 @@ const submitForm = async () => {
     form.append('phone', formData.phone || '');
     form.append('bio', formData.bio || '');
     if (photoFile.value) {
-      console.log('Uploading photo:', photoFile.value.name, photoFile.value.size);
       form.append('profile_picture', photoFile.value);
-    } else {
-      console.log('No photo file to upload');
     }
 
-    // Debug: Log form data contents
-    for (let [key, value] of form.entries()) {
-      console.log(`FormData ${key}:`, value);
-    }
-    
     const res = await fetch(`${API_BASE}/users/${userId.value}/update-profile`, {
       method: 'POST',
       headers: {
@@ -359,14 +293,12 @@ const submitForm = async () => {
     });
 
     const responseData = await res.json();
-    console.log('Save response:', responseData);
     
     if (!res.ok) {
       throw new Error(responseData.message || 'Failed to save changes');
     }
 
     const user = responseData.user || {};
-    console.log('Updated user profile_picture:', user.profile_picture);
     formData.fullName = user.name ?? formData.fullName;
     formData.jobTitle = user.job_title ?? formData.jobTitle;
     formData.email = user.email ?? formData.email;
@@ -411,7 +343,9 @@ const removePhoto = async () => {
     photoPreview.value = '';
     photoFile.value = null;
     if (fileInput.value) fileInput.value.value = '';
-    persistToLocalStorage({ profile_picture: '' });
+    // Keep the rest of the stored user (role, name...) — only clear the photo fields.
+    const storedUser = (() => { try { return JSON.parse(localStorage.getItem('user') || '{}') } catch { return {} } })();
+    persistToLocalStorage({ ...storedUser, profile_picture: '', avatar_url: null, img_url: null });
     window.dispatchEvent(new Event('user-updated'));
     lastUpdated.value = new Date().toISOString();
     setMessage('success', 'Photo removed.');
@@ -424,30 +358,6 @@ const removePhoto = async () => {
 
 onMounted(() => {
   loadProfile();
-  
-  // Apply saved theme on page load
-  const savedTheme = localStorage.getItem('admin_theme');
-  if (savedTheme === 'Dark') {
-    document.documentElement.classList.add('dark-theme');
-    document.documentElement.setAttribute('data-theme', 'dark');
-    document.querySelector('.admin-layout')?.classList.add('dark-theme');
-  }
-  
-  // Listen for theme changes from other pages
-  window.addEventListener('storage', (e) => {
-    if (e.key === 'admin_theme') {
-      const layout = document.querySelector('.admin-layout');
-      if (e.newValue === 'Dark') {
-        document.documentElement.classList.add('dark-theme');
-        document.documentElement.setAttribute('data-theme', 'dark');
-        layout?.classList.add('dark-theme');
-      } else {
-        document.documentElement.classList.remove('dark-theme');
-        document.documentElement.removeAttribute('data-theme');
-        layout?.classList.remove('dark-theme');
-      }
-    }
-  });
 });
 </script>
 
