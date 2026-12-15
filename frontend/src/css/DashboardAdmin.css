@@ -1422,3 +1422,95 @@
   .form-grid { grid-template-columns: 1fr; }
   .field.span-2 { grid-column: span 1; }
 }
+
+/* ── Dashboard: "Needs your attention" panel ── */
+.attention-card {
+  border-color: #dbeafe;
+  margin: 16px 0;
+}
+
+.attention-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+
+.attention-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.attention-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.attention-count {
+  font-size: 1.5rem;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1;
+}
+
+.attention-title {
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.attention-desc {
+  margin: 0;
+  font-size: 0.75rem;
+  color: #64748b;
+  line-height: 1.45;
+  flex: 1;
+}
+
+.attention-btn {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 8px 12px;
+}
+
+.attention-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.attention-clear {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px;
+}
+
+.attention-clear-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: #f0fdf4;
+  color: #16a34a;
+}
+
+.attention-clear strong {
+  display: block;
+  font-size: 0.88rem;
+  color: #0f172a;
+}
+
+.attention-clear span {
+  display: block;
+  font-size: 0.78rem;
+  color: #64748b;
+}

@@ -14,7 +14,12 @@ const toast = useToast()
 const { t } = useI18n()
 
 const STATUS_TABS = ['all', 'pending', 'confirmed', 'paid', 'completed', 'cancelled']
-const activeTab = ref('all')
+// ?status=pending (etc.) preselects a tab (used by the dashboard's "Needs your attention" links).
+const tabFromQuery = (value) => {
+  const tab = String(value || '').trim().toLowerCase()
+  return STATUS_TABS.includes(tab) ? tab : null
+}
+const activeTab = ref(tabFromQuery(route.query.status) || 'all')
 const showCancel = ref(false)
 const cancelTarget = ref(null)
 const cancelling = ref(false)
@@ -178,6 +183,14 @@ onMounted(async () => {
 })
 
 watch(focusBookingId, () => tryFocusBooking())
+
+watch(
+  () => route.query.status,
+  (value) => {
+    const tab = tabFromQuery(value)
+    if (tab) activeTab.value = tab
+  }
+)
 
 // Reset page when query or tab changes
 watch([query, activeTab], () => {

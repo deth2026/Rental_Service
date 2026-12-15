@@ -6,7 +6,7 @@
         <div class="brand-section">
           <h1 class="brand-logo-white">CHONG CHOUL</h1>
         </div>
-        <div class="receipt-title-kh-white">វិក្កយបត្រ</div>
+        <div class="receipt-title-kh-white">បង្កាន់ដៃ</div>
       </div>
 
       <!-- Main Amount with Blue Highlight -->

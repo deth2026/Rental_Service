@@ -128,10 +128,8 @@ const openLocationPrompt = () => {
   showLocationPrompt.value = true
 }
 
-const showGlobalBackButton = computed(() => {
-  if (showSplash.value) return false
-  return route.path === '/login' || route.path === '/register'
-})
+// Login and Register have their own Back link (AuthShell), so the floating one is no longer needed.
+const showGlobalBackButton = computed(() => false)
 
 const getFallbackRoute = () => {
   try {

@@ -65,7 +65,20 @@ const canViewProfile = (user) => {
 const showRoleMenu = ref(false)
 const showStatusMenu = ref(false)
 const selectedRole = ref('')
-const selectedStatus = ref('')
+// ?status=active|unverified|blocked preselects the status filter (used by the dashboard's "Needs your attention" links).
+const USER_STATUSES = ['ACTIVE', 'UNVERIFIED', 'BLOCKED']
+const statusFromQuery = (value) => {
+  const status = String(value || '').trim().toUpperCase()
+  return USER_STATUSES.includes(status) ? status : ''
+}
+const selectedStatus = ref(statusFromQuery(route.query.status))
+watch(
+  () => route.query.status,
+  (value) => {
+    const status = statusFromQuery(value)
+    if (status) selectedStatus.value = status
+  }
+)
 
 const closeFilterMenus = () => {
   showRoleMenu.value = false
@@ -145,7 +158,8 @@ const statusBadgeClass = (status) => {
 }
 
 // Status key derived only from the real is_blocked / is_verified flags.
-const statusText = (user) => {
+// Function declaration (hoisted): the filtered list can be evaluated during setup.
+function statusText(user) {
   if (user?.is_blocked) return 'BLOCKED'
   return user?.is_verified ? 'ACTIVE' : 'UNVERIFIED'
 }

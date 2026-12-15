@@ -1,125 +1,86 @@
-
 <template>
-  <div class="auth-container">
-    <!-- LEFT SIDE -->
-    <div class="left">
-        <div class="overlay">
-             <div class="logo">
-               <Logo src="/Images/logo-removebg.png" size="lg" :showTagline="false" />
-             </div>
+  <AuthShell>
+    <header class="auth-head">
+      <h1 class="auth-title">{{ $t('authWelcomeBack') }}</h1>
+      <p class="auth-subtitle">{{ $t('authSignInSubtitle') }}</p>
+    </header>
 
-          <div class="left-content">
-            <div class="hero-badge">
-              <span class="hero-badge-dot"></span>
-              {{ $t('appTagline') }}
-            </div>
-            <h1>{{ $t('startYourJourney') }}<br /><span class="journey-highlight">{{ $t('inMinutes') }}</span></h1>
-            <p>{{ $t('authHeroDesc') }}</p>
-          </div>
-
-          <div class="review-card">
-            <p class="review-text">
-              <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
-              {{ $t('authValueTitle') }}
-            </p>
-            <div class="review-user">
-              <span>{{ $t('authValueDesc') }}</span>
-            </div>
-          </div>
+    <form class="auth-form" @submit.prevent="handleLogin" novalidate>
+      <div aria-live="assertive">
+        <div v-if="generalError" class="auth-alert auth-alert--error" role="alert">
+          <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+          <span>{{ generalError }}</span>
         </div>
-    </div>
-
-    <!-- RIGHT SIDE -->
-  <div class="right">
-
-      <!-- Floating decorative elements for right side -->
-      <div class="right-decor">
-        <div class="decor-circle circle-1"></div>
-        <div class="decor-circle circle-2"></div>
-        <div class="decor-circle circle-3"></div>
-        <div class="decor-dot dot-1"></div>
-        <div class="decor-dot dot-2"></div>
-        <div class="decor-dot dot-3"></div>
-        <div class="decor-dot dot-4"></div>
       </div>
-      <div class="form-box">
-        <div class="form-header">
-          <h2>{{ $t('welcomeBack') }}</h2>
-          <p class="subtitle">{{ $t('signInDescription') }}</p>
+
+      <div class="auth-field">
+        <label class="auth-label" for="login-email">{{ $t('emailAddress') }}</label>
+        <div class="auth-input" :class="{ 'has-error': errors.email }">
+          <i class="fa-solid fa-envelope auth-input__icon" aria-hidden="true"></i>
+          <input
+            id="login-email"
+            type="email"
+            inputmode="email"
+            autocomplete="email"
+            placeholder="name@example.com"
+            v-model="form.email"
+            :aria-invalid="errors.email ? 'true' : 'false'"
+            aria-describedby="login-email-error"
+            required
+          />
         </div>
+        <div id="login-email-error" aria-live="polite">
+          <p v-if="errors.email" class="auth-field__error">{{ errors.email }}</p>
+        </div>
+      </div>
 
-        <form @submit.prevent="handleLogin" novalidate>
-          <!-- Error Alert -->
-          <div v-if="generalError" class="error-alert">
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="10"></circle>
-              <line x1="12" y1="8" x2="12" y2="12"></line>
-              <line x1="12" y1="16" x2="12.01" y2="16"></line>
-            </svg>
-            <span>{{ generalError }}</span>
-          </div>
-
-          <div class="form-group">
-            <label><span class="required-star">*</span> {{ $t('emailAddress') }}</label>
-            <input 
-              type="email" 
-              :placeholder="$t('email') + '...'" 
-              v-model="form.email" 
-              :class="{ 'error': errors.email }"
-              required 
-            />
-            <span class="error-text" v-if="errors.email">{{ errors.email }}</span>
-          </div>
-
-          <div class="form-group">
-            <label><span class="required-star">*</span> {{ $t('password') }}</label>
-            <div class="password-input-wrapper">
-              <input 
-                :type="showPassword ? 'text' : 'password'" 
-                :placeholder="$t('loginPasswordPlaceholder')" 
-                v-model="form.password"
-                autocomplete="current-password"
-                :class="{ 'error': errors.password }"
-                required 
-              />
-              <button type="button" class="toggle-password" :aria-label="showPassword ? $t('hidePassword') : $t('showPassword')" @click="showPassword = !showPassword">
-                <svg v-if="showPassword" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                  <circle cx="12" cy="12" r="3"></circle>
-                </svg>
-                <svg v-else xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
-                  <line x1="1" y1="1" x2="23" y2="23"></line>
-                </svg>
-              </button>
-            </div>
-            <span class="error-text danger-text" v-if="errors.password">{{ errors.password }}</span>
-          </div>
-
-          <div class="form-options">
-            <label class="checkbox">
-              <input type="checkbox" v-model="form.remember" />
-              <span>{{ $t('rememberMe') }}</span>
-            </label>
-          </div>
-
-          <button type="submit" class="login-btn" :disabled="isLoading">
-            <span v-if="!isLoading">{{ $t('signIn') }}</span>
-            <span v-else>{{ $t('signIn') }}...</span>
+      <div class="auth-field">
+        <label class="auth-label" for="login-password">{{ $t('password') }}</label>
+        <div class="auth-input" :class="{ 'has-error': errors.password }">
+          <i class="fa-solid fa-lock auth-input__icon" aria-hidden="true"></i>
+          <input
+            id="login-password"
+            :type="showPassword ? 'text' : 'password'"
+            autocomplete="current-password"
+            :placeholder="$t('loginPasswordPlaceholder')"
+            v-model="form.password"
+            :aria-invalid="errors.password ? 'true' : 'false'"
+            aria-describedby="login-password-error"
+            required
+          />
+          <button
+            type="button"
+            class="auth-input__toggle"
+            :aria-label="showPassword ? $t('hidePassword') : $t('showPassword')"
+            :aria-pressed="showPassword ? 'true' : 'false'"
+            @click="showPassword = !showPassword"
+          >
+            <i :class="['fa-solid', showPassword ? 'fa-eye-slash' : 'fa-eye']" aria-hidden="true"></i>
           </button>
-        </form>
-
-        <div class="register-prompt">
-          <span>{{ $t('noAccount') }}</span>
-          <router-link to="/register" class="register-link">{{ $t('registerLink') }}</router-link>
         </div>
-
-        <p class="terms">
-          {{ $t('terms') }}
-        </p>
+        <div id="login-password-error" aria-live="polite">
+          <p v-if="errors.password" class="auth-field__error">{{ errors.password }}</p>
+        </div>
       </div>
-    </div>
-  </div>
+
+      <label class="auth-check">
+        <input type="checkbox" v-model="form.remember" />
+        <span>{{ $t('rememberMe') }}</span>
+      </label>
+
+      <button type="submit" class="auth-btn auth-btn--primary auth-btn--block" :disabled="isLoading" :aria-busy="isLoading ? 'true' : 'false'">
+        <span v-if="isLoading" class="auth-spinner" aria-hidden="true"></span>
+        <span>{{ isLoading ? $t('authSigningIn') : $t('authSignInAction') }}</span>
+      </button>
+    </form>
+
+    <p class="auth-switch">
+      {{ $t('authNewHere') }}
+      <RouterLink to="/register" class="auth-link">{{ $t('authCreateAccountLink') }}</RouterLink>
+    </p>
+
+    <p class="auth-terms">{{ $t('terms') }}</p>
+  </AuthShell>
 </template>
 
 <script setup>
@@ -127,8 +88,7 @@ import { reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { loginUser } from "../../services/auth";
-import "../../css/login.css";
-import Logo from '@/components/Logo.vue'
+import AuthShell from "./AuthShell.vue";
 
 const { t } = useI18n();
 
@@ -188,13 +148,11 @@ const handleLogin = async () => {
   errors.value = {};
   generalError.value = "";
 
-  if (!form.email) {
-    errors.value.email = t("emailRequired");
-    return;
-  }
-
-  if (!form.password) {
-    errors.value.password = t("passwordRequired");
+  const nextErrors = {};
+  if (!form.email) nextErrors.email = t("emailRequired");
+  if (!form.password) nextErrors.password = t("passwordRequired");
+  if (Object.keys(nextErrors).length) {
+    errors.value = nextErrors;
     return;
   }
 

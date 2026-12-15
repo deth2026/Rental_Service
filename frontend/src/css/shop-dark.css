@@ -537,3 +537,137 @@
   background: rgba(37, 99, 235, 0.18);
   color: #bfdbfe;
 }
+
+/* ── Getting-started guide (ShopDashboard) + page descriptions + vehicle form steps ── */
+.page.dark-theme .topbar-desc,
+.page.dark-theme .vehicle-step-head small {
+  color: var(--sd-muted);
+}
+
+.page.dark-theme .vehicle-step-head strong {
+  color: var(--sd-strong);
+}
+
+.page.dark-theme .vehicle-step-num {
+  background: var(--sd-primary);
+  color: #fff;
+}
+
+.page.dark-theme .main .guide-card {
+  background: var(--sd-surface);
+  border-color: var(--sd-border);
+}
+
+.page.dark-theme .main .guide-title,
+.page.dark-theme .main .guide-step-title,
+.page.dark-theme .main .guide-banner-text strong {
+  color: var(--sd-strong);
+}
+
+.page.dark-theme .main .guide-subtitle,
+.page.dark-theme .main .guide-step-desc,
+.page.dark-theme .main .guide-banner-text span,
+.page.dark-theme .main .guide-step.is-done .guide-step-title {
+  color: var(--sd-muted);
+}
+
+.page.dark-theme .main .guide-count,
+.page.dark-theme .main .guide-step-tag {
+  background: var(--sd-primary-soft);
+  color: #93c5fd;
+}
+
+.page.dark-theme .main .guide-step-tag--done {
+  background: rgba(22, 163, 74, 0.18);
+  color: #4ade80;
+}
+
+.page.dark-theme .main .guide-progress {
+  background: var(--sd-raised);
+}
+
+.page.dark-theme .main .guide-progress-fill {
+  background: var(--sd-primary);
+}
+
+.page.dark-theme .main .guide-step {
+  border-bottom-color: var(--sd-border);
+}
+
+.page.dark-theme .main .guide-step.is-next {
+  background: var(--sd-raised);
+}
+
+.page.dark-theme .main .guide-step-mark {
+  background: var(--sd-surface);
+  border-color: #475569;
+  color: var(--sd-muted);
+}
+
+.page.dark-theme .main .guide-step.is-next .guide-step-mark {
+  border-color: var(--sd-primary);
+  color: #93c5fd;
+}
+
+.page.dark-theme .main .guide-step.is-done .guide-step-mark {
+  background: #16a34a;
+  border-color: #16a34a;
+  color: #fff;
+}
+
+.page.dark-theme .main .guide-step-icon {
+  background: var(--sd-primary-soft);
+  color: #93c5fd;
+}
+
+.page.dark-theme .main .guide-step.is-done .guide-step-icon {
+  background: var(--sd-raised);
+  color: #64748b;
+}
+
+.page.dark-theme .main .guide-btn--primary {
+  background: var(--sd-primary);
+  color: #fff;
+}
+
+.page.dark-theme .main .guide-btn--primary:hover:not(:disabled) {
+  background: #2563eb;
+}
+
+.page.dark-theme .main .guide-btn--ghost {
+  background: transparent;
+  border-color: var(--sd-border);
+  color: #93c5fd;
+}
+
+.page.dark-theme .main .guide-btn--ghost:hover:not(:disabled) {
+  background: var(--sd-primary-soft);
+}
+
+.page.dark-theme .main .guide-banner {
+  background: var(--sd-surface);
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+.page.dark-theme .main .guide-banner-icon {
+  background: var(--sd-primary-soft);
+  color: #93c5fd;
+}
+
+.page.dark-theme .main .guide-banner--warn {
+  border-color: rgba(217, 119, 6, 0.45);
+}
+
+.page.dark-theme .main .guide-banner--warn .guide-banner-icon {
+  background: rgba(217, 119, 6, 0.18);
+  color: #fbbf24;
+}
+
+.page.dark-theme .main .guide-banner--done {
+  border-color: rgba(22, 163, 74, 0.45);
+}
+
+.page.dark-theme .main .guide-banner--done .guide-banner-icon {
+  background: rgba(22, 163, 74, 0.18);
+  color: #4ade80;
+}

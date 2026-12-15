@@ -1,7 +1,7 @@
 <script setup>
 import { API_ORIGIN } from '@/services/apiBase'
 import { computed, onMounted, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { logoutUser } from '@/services/auth'
 import api, { vehicleApi } from '@/services/api'
@@ -14,9 +14,8 @@ import '@/css/userDashboard.css'
 import '@/css/customer-responsive.css'
 
 const router = useRouter()
-const { t } = useI18n()
-
-const SEARCH_HISTORY_KEY = 'chong_choul_province_searches'
+const route = useRoute()
+const { t, locale } = useI18n()
 
 const CAMBODIA_PROVINCES = [
   'Banteay Meanchey',
@@ -55,60 +54,20 @@ const ALL_PROVINCES_KEY = '__all__'
 
 const provinceQuery = ref('')
 const showSuggestions = ref(false)
+const activeSuggestion = ref(-1)
 const selectedProvince = ref(ALL_PROVINCES_KEY)
-const searchMessage = ref('')
+const searchError = ref('')
+const provinceSearchInput = ref(null)
 
 const isAllMode = computed(() => selectedProvince.value === ALL_PROVINCES_KEY)
-
-const suggestions = computed(() => {
-  const query = provinceQuery.value.trim().toLowerCase()
-  if (!query) return []
-  return provinceOptions.value.filter(province => 
-    province.toLowerCase().startsWith(query)
-  ).slice(0, 5)
-})
-
-const selectSuggestion = (province) => {
-  provinceQuery.value = province
-  showSuggestions.value = false
-  searchProvince()
-}
-
-const onSearchInput = () => {
-  showSuggestions.value = true
-}
-
-const hideSuggestions = () => {
-  setTimeout(() => {
-    showSuggestions.value = false
-  }, 200)
-}
-
 const userLocation = ref(getStoredLocation())
 const locationStatus = ref(userLocation.value ? t('currentLocationDetected') : t('enableLocation'))
 const locating = ref(false)
-
-const chipScrollContainer = ref(null)
 
 function getStoredLocation() {
   const stored = readStoredLocation()
   if (!stored) return null
   return { lat: stored.lat, lng: stored.lng }
-}
-
-function getSearchHistory() {
-  try {
-    const raw = localStorage.getItem(SEARCH_HISTORY_KEY)
-    return raw ? JSON.parse(raw) : []
-  } catch {
-    return []
-  }
-}
-
-function saveToSearchHistory(province) {
-  const history = getSearchHistory().filter((p) => p !== province)
-  history.unshift(province)
-  localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(history.slice(0, 25)))
 }
 
 const normalizeProvinceName = (value) => {
@@ -279,24 +238,154 @@ const provinceOptions = computed(() => {
   return Array.from(new Set([...CAMBODIA_PROVINCES, ...dynamic])).sort((a, b) => a.localeCompare(b))
 })
 
-// Province chips randomized with search history priority
-const provinceChips = computed(() => {
-  const history = getSearchHistory()
-  const allProvinces = [...provinceOptions.value]
+// Khmer province names so customers can search in either language.
+const PROVINCE_KH_NAMES = {
+  'Banteay Meanchey': 'បន្ទាយមានជ័យ',
+  Battambang: 'បាត់ដំបង',
+  'Kampong Cham': 'កំពង់ចាម',
+  'Kampong Chhnang': 'កំពង់ឆ្នាំង',
+  'Kampong Speu': 'កំពង់ស្ពឺ',
+  'Kampong Thom': 'កំពង់ធំ',
+  Kampot: 'កំពត',
+  Kandal: 'កណ្ដាល',
+  Kep: 'កែប',
+  'Koh Kong': 'កោះកុង',
+  Kratie: 'ក្រចេះ',
+  Mondulkiri: 'មណ្ឌលគិរី',
+  'Oddar Meanchey': 'ឧត្ដរមានជ័យ',
+  Pailin: 'ប៉ៃលិន',
+  'Phnom Penh': 'ភ្នំពេញ',
+  'Preah Sihanouk': 'ព្រះសីហនុ',
+  'Preah Vihear': 'ព្រះវិហារ',
+  'Prey Veng': 'ព្រៃវែង',
+  Pursat: 'ពោធិ៍សាត់',
+  Ratanakiri: 'រតនគិរី',
+  'Siem Reap': 'សៀមរាប',
+  'Stung Treng': 'ស្ទឹងត្រែង',
+  'Svay Rieng': 'ស្វាយរៀង',
+  Takeo: 'តាកែវ',
+  'Tboung Khmum': 'ត្បូងឃ្មុំ',
+}
 
-  // Separate: history provinces first, then shuffle the rest
-  const historySet = new Set(history)
-  const historyProvinces = history.filter((p) => allProvinces.includes(p))
-  const remaining = allProvinces.filter((p) => !historySet.has(p))
+// Other common spellings people type for a province.
+const PROVINCE_ALIASES = {
+  'Phnom Penh': ['pp', 'pnhom penh'],
+  'Preah Sihanouk': ['sihanoukville', 'kampong som', 'kompong som', 'snooky'],
+  'Siem Reap': ['siemreap', 'angkor'],
+  Ratanakiri: ['rattanakiri', 'ratanak kiri'],
+  Mondulkiri: ['mondolkiri', 'mondul kiri'],
+  'Tboung Khmum': ['tbong khmum'],
+  Takeo: ['takev'],
+  Kratie: ['kracheh'],
+  Pursat: ['pouthisat'],
+}
 
-  // Shuffle remaining using Fisher-Yates
-  for (let i = remaining.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1))
-    ;[remaining[i], remaining[j]] = [remaining[j], remaining[i]]
-  }
+const provinceLabel = (province) =>
+  locale.value === 'kh' && PROVINCE_KH_NAMES[province] ? PROVINCE_KH_NAMES[province] : province
 
-  return [ALL_PROVINCES_KEY, ...historyProvinces, ...remaining]
+// Loose key: case/diacritic/space-insensitive and forgiving of common
+// romanisation differences (kompot/kampot, tbong/tboung, doubled letters).
+const looseKey = (value) =>
+  String(value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\u1780-\u17ff]/g, '')
+    .replace(/ou/g, 'o')
+    .replace(/[aou]/g, 'a')
+    .replace(/(.)\1+/g, '$1')
+
+const provinceShopCounts = computed(() => {
+  const counts = {}
+  shops.value.forEach((shop) => {
+    const key = normalizeProvinceName(shop.province)
+    if (key) counts[key] = (counts[key] || 0) + 1
+  })
+  return counts
 })
+
+const shopCountFor = (province) => provinceShopCounts.value[normalizeProvinceName(province)] || 0
+
+const matchRank = (province, query) => {
+  const q = looseKey(query)
+  if (!q) return -1
+  const name = looseKey(province)
+  if (name.startsWith(q)) return 0
+  const kh = PROVINCE_KH_NAMES[province]
+  if (kh && looseKey(kh).startsWith(q)) return 0
+  const words = String(province).split(/\s+/).map(looseKey)
+  if (words.some((w) => w.startsWith(q))) return 1
+  if ((PROVINCE_ALIASES[province] || []).some((a) => looseKey(a).startsWith(q))) return 1
+  if (q.length >= 3 && (name.includes(q) || (kh && looseKey(kh).includes(q)))) return 2
+  return -1
+}
+
+const suggestions = computed(() => {
+  const query = provinceQuery.value.trim()
+  if (!query) {
+    // Empty box: offer the provinces that actually have shops.
+    return provinceOptions.value
+      .filter((p) => shopCountFor(p) > 0)
+      .sort((a, b) => shopCountFor(b) - shopCountFor(a) || a.localeCompare(b))
+      .slice(0, 8)
+  }
+  return provinceOptions.value
+    .map((province) => ({ province, rank: matchRank(province, query) }))
+    .filter((item) => item.rank >= 0)
+    .sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        shopCountFor(b.province) - shopCountFor(a.province) ||
+        a.province.localeCompare(b.province)
+    )
+    .map((item) => item.province)
+    .slice(0, 8)
+})
+
+const suggestionsOpen = computed(() => showSuggestions.value && suggestions.value.length > 0)
+
+const onSearchInput = () => {
+  searchError.value = ''
+  showSuggestions.value = true
+  activeSuggestion.value = -1
+}
+
+const onSearchFocus = () => {
+  showSuggestions.value = true
+}
+
+const hideSuggestions = () => {
+  showSuggestions.value = false
+  activeSuggestion.value = -1
+}
+
+const moveSuggestion = (step) => {
+  if (!showSuggestions.value) {
+    showSuggestions.value = true
+    return
+  }
+  const total = suggestions.value.length
+  if (!total) return
+  activeSuggestion.value = (activeSuggestion.value + step + total) % total
+}
+
+const selectSuggestion = (province) => {
+  selectProvince(province)
+  hideSuggestions()
+}
+
+const clearSearch = () => {
+  selectProvince(ALL_PROVINCES_KEY)
+  hideSuggestions()
+  provinceSearchInput.value?.focus()
+}
+
+const resultLine = computed(() => {
+  const count = selectedProvinceShops.value.length
+  if (isAllMode.value) return t('shopFinderResultsAll', { count }, count)
+  return t('shopFinderResultsIn', { count, province: provinceLabel(selectedProvince.value) }, count)
+})
+
 // Step 1 → Step 2: choosing a shop opens its dedicated vehicle list page
 const openShopVehicles = (shop) => {
   router.push({
@@ -344,42 +433,44 @@ const selectedProvinceShops = computed(() => {
 const findProvinceByInput = (input) => {
   const normalizedInput = normalizeProvinceName(input)
   const exact = provinceOptions.value.find(
-    (province) => normalizeProvinceName(province) === normalizeProvinceName(normalizedInput)
+    (province) => normalizeProvinceName(province) === normalizedInput
   )
   if (exact) return exact
-  return provinceOptions.value.find((province) => province.toLowerCase().includes(String(input).toLowerCase())) || ''
+  const khExact = Object.keys(PROVINCE_KH_NAMES).find((p) => PROVINCE_KH_NAMES[p] === String(input).trim())
+  if (khExact) return khExact
+  return suggestions.value[0] || ''
 }
 
 const searchProvince = () => {
+  if (activeSuggestion.value >= 0 && suggestions.value[activeSuggestion.value]) {
+    selectSuggestion(suggestions.value[activeSuggestion.value])
+    return
+  }
+
   const query = provinceQuery.value.trim()
   if (!query) {
-    searchMessage.value = t('typeProvinceSearch')
+    clearSearch()
     return
   }
 
   const matched = findProvinceByInput(query)
   if (!matched) {
-    searchMessage.value = t('provinceNotFound')
+    searchError.value = t('shopFinderNoMatch', { query })
+    hideSuggestions()
     return
   }
-
-  selectedProvince.value = matched
-  provinceQuery.value = matched
-  searchMessage.value = t('showingShopsIn', { province: matched })
-  saveToSearchHistory(matched)
+  selectSuggestion(matched)
 }
 
 const selectProvince = (province) => {
-  if (province === ALL_PROVINCES_KEY) {
+  searchError.value = ''
+  if (!province || province === ALL_PROVINCES_KEY) {
     selectedProvince.value = ALL_PROVINCES_KEY
     provinceQuery.value = ''
-    searchMessage.value = t('showingAllBranches')
-      return
+    return
   }
   selectedProvince.value = province
-  provinceQuery.value = province
-  searchMessage.value = t('showingShopsIn', { province })
-  saveToSearchHistory(province)
+  provinceQuery.value = provinceLabel(province)
 }
 
 const normalizeType = (raw) => {
@@ -562,19 +653,12 @@ const provinceBanners = {
 
 const currentBanner = computed(() => isAllMode.value ? provinceBanners['default'] : (provinceBanners[selectedProvince.value] || provinceBanners['default']))
 
-const scrollChips = (direction) => {
-  if (chipScrollContainer.value) {
-    const scrollAmount = 200
-    chipScrollContainer.value.scrollBy({
-      left: direction === 'right' ? scrollAmount : -scrollAmount,
-      behavior: 'smooth',
-    })
-  }
-}
-
 onMounted(async () => {
   await Promise.all([loadShops(), loadVehicles()])
-  provinceQuery.value = isAllMode.value ? '' : selectedProvince.value
+  // The public home page links here with ?province=… from its search bar.
+  const fromQuery = String(route.query.province || '').trim()
+  const preset = fromQuery ? findProvinceByInput(fromQuery) : ''
+  selectProvince(preset || (isAllMode.value ? ALL_PROVINCES_KEY : selectedProvince.value))
 })
 </script>
 
@@ -624,85 +708,92 @@ onMounted(async () => {
         <div class="search-explorer-card">
           <div class="search-card-header">
             <div class="search-card-title">
-              <i class="fa-solid fa-magnifying-glass"></i>
-              <h3>{{ $t('searchProvince') }}</h3>
+              <h3 id="shop-finder-title">{{ $t('shopFinderTitle') }}</h3>
+              <p>{{ $t('shopFinderHelp') }}</p>
             </div>
-            <div class="location-status-inline">
-              <div class="location-status-box" v-if="locationStatus">
-                <i class="fa-solid fa-location-dot"></i>
-                <span>{{ locationStatus }}</span>
-              </div>
-              <button class="location-btn-sm" :disabled="locating" @click="enableLocation">
-                <i class="fa-solid fa-crosshairs"></i>
-                {{ locating ? $t('detecting') : $t('useMyLocation') }}
-              </button>
-            </div>
+            <button type="button" class="location-btn-sm" :disabled="locating" @click="enableLocation">
+              <i class="fa-solid fa-location-crosshairs" aria-hidden="true"></i>
+              {{ locating ? $t('detecting') : $t('useMyLocation') }}
+            </button>
           </div>
 
           <div class="search-card-body">
-            <div class="search-input-row">
+            <form class="search-input-row" role="search" aria-labelledby="shop-finder-title" @submit.prevent="searchProvince">
               <div class="search-input-container">
-                <i class="fa-solid fa-magnifying-glass search-icon"></i>
+                <i class="fa-solid fa-location-dot search-icon" aria-hidden="true"></i>
                 <input
+                  ref="provinceSearchInput"
                   v-model="provinceQuery"
                   type="text"
-                  :placeholder="$t('typeProvinceSearch')"
                   class="search-input"
+                  autocomplete="off"
+                  spellcheck="false"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-controls="province-suggestions"
+                  :aria-expanded="suggestionsOpen ? 'true' : 'false'"
+                  :aria-activedescendant="activeSuggestion >= 0 ? `province-option-${activeSuggestion}` : undefined"
+                  :aria-label="$t('shopFinderPlaceholder')"
+                  :placeholder="$t('shopFinderPlaceholder')"
                   @input="onSearchInput"
-                  @keydown.enter="searchProvince"
+                  @focus="onSearchFocus"
                   @blur="hideSuggestions"
-                  ref="provinceSearchInput"
+                  @keydown.down.prevent="moveSuggestion(1)"
+                  @keydown.up.prevent="moveSuggestion(-1)"
+                  @keydown.esc="hideSuggestions"
                 />
+                <button
+                  v-if="provinceQuery || !isAllMode"
+                  type="button"
+                  class="search-clear-btn"
+                  :aria-label="$t('shopFinderClear')"
+                  :title="$t('shopFinderClear')"
+                  @mousedown.prevent
+                  @click="clearSearch"
+                >
+                  <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+                </button>
                 <transition name="fade">
-                  <div v-if="showSuggestions && suggestions.length" class="suggestions-dropdown">
-                    <button
-                      v-for="province in suggestions"
+                  <ul
+                    v-if="suggestionsOpen"
+                    id="province-suggestions"
+                    class="suggestions-dropdown"
+                    role="listbox"
+                    :aria-label="$t('shopFinderSuggestions')"
+                  >
+                    <li
+                      v-for="(province, idx) in suggestions"
+                      :id="`province-option-${idx}`"
                       :key="province"
                       class="suggestion-item"
+                      :class="{ active: idx === activeSuggestion, selected: province === selectedProvince }"
+                      role="option"
+                      :aria-selected="idx === activeSuggestion ? 'true' : 'false'"
                       @mousedown.prevent="selectSuggestion(province)"
+                      @mouseenter="activeSuggestion = idx"
                     >
-                      <i class="fa-solid fa-location-dot"></i>
-                      {{ province }}
-                    </button>
-                  </div>
+                      <i class="fa-solid fa-location-dot" aria-hidden="true"></i>
+                      <span class="suggestion-name">{{ provinceLabel(province) }}</span>
+                      <span class="suggestion-count">{{ $t('shopCountLabel', shopCountFor(province)) }}</span>
+                    </li>
+                  </ul>
                 </transition>
               </div>
-              <button class="province-search-btn" @click="searchProvince" :aria-label="$t('searchProvince')">
-                <i class="fa-solid fa-magnifying-glass"></i>
+              <button type="submit" class="finder-submit-btn">
+                <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+                <span class="finder-submit-btn-label">{{ $t('shopFinderSearchBtn') }}</span>
               </button>
-            </div>
+            </form>
 
-            <div v-if="searchMessage" class="search-message">{{ searchMessage }}</div>
+            <div class="search-status" aria-live="polite">
+              <p v-if="searchError" class="error-note">{{ searchError }}</p>
+              <p v-else-if="!isLoading" class="search-message">{{ resultLine }}</p>
+              <p v-if="userLocation || locating || locationStatus !== $t('enableLocation')" class="location-status-box">
+                <i class="fa-solid fa-location-dot" aria-hidden="true"></i>
+                <span>{{ locationStatus }}</span>
+              </p>
+            </div>
             <div v-if="dataError" class="error-note">{{ dataError }}</div>
-
-            <!-- Province chips row -->
-            <div class="province-chips-row">
-              <button class="chip-scroll-btn chip-scroll-left" @click="scrollChips('left')" :aria-label="$t('scrollLeft')">
-                <i class="fa-solid fa-chevron-left"></i>
-              </button>
-              <div ref="chipScrollContainer" class="province-chips-scroll">
-                <button
-                  v-for="province in provinceChips"
-                  :key="province"
-                  class="province-chip"
-                  :class="{ active: selectedProvince === province }"
-                  @click="selectProvince(province)"
-                >
-                  <span v-if="province === ALL_PROVINCES_KEY" class="province-chip-all-icon">
-                    <i class="fa-solid fa-globe"></i>
-                  </span>
-                  <span class="province-chip-label">
-                    {{ province === ALL_PROVINCES_KEY ? $t('all') : province }}
-                  </span>
-                  <span v-if="province !== ALL_PROVINCES_KEY" class="province-chip-count">
-                    {{ shops.filter(s => normalizeProvinceName(s.province) === normalizeProvinceName(province)).length }}
-                  </span>
-                </button>
-              </div>
-              <button class="chip-scroll-btn chip-scroll-right" @click="scrollChips('right')" :aria-label="$t('scrollRight')">
-                <i class="fa-solid fa-chevron-right"></i>
-              </button>
-            </div>
           </div>
         </div>
 
@@ -893,49 +984,53 @@ onMounted(async () => {
   border-radius: 20px;
   box-shadow: 0 10px 40px rgba(0,0,0,0.08), 0 1px 3px rgba(0,0,0,0.04);
   border: 1px solid #e2e8f0;
-  overflow: hidden;
+  overflow: visible; /* let the province suggestions drop below the card */
+  position: relative;
+  z-index: 5;
 }
 .search-card-header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  padding: 18px 24px 14px;
-  border-bottom: 1px solid #f1f5f9;
-  gap: 12px;
-  flex-wrap: wrap;
+  padding: 20px 24px 0;
+  gap: 16px;
 }
 .search-card-title {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--ud-primary, #2563eb);
-}
-.search-card-title i {
-  font-size: 1.1rem;
+  min-width: 0;
 }
 .search-card-title h3 {
-  margin: 0;
-  font-size: 1.05rem;
+  margin: 0 0 4px;
+  font-size: 1.1rem;
   font-weight: 700;
   color: #0f172a;
 }
-.location-status-inline {
+.search-card-title p {
+  margin: 0;
+  font-size: 0.86rem;
+  color: #64748b;
+  line-height: 1.5;
+}
+.search-status {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 8px 16px;
   flex-wrap: wrap;
+  min-height: 20px;
 }
 .location-status-box {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin: 0;
   font-size: 0.8rem;
-  color: #475569;
+  color: #64748b;
 }
 .location-status-box i {
-  color: #dc2626;
+  color: #2563eb;
 }
 .location-btn-sm {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -953,6 +1048,12 @@ onMounted(async () => {
   border-color: var(--ud-primary, #2563eb);
   color: var(--ud-primary, #2563eb);
   background: var(--ud-primary-bg, #eff6ff);
+}
+.location-btn-sm:focus-visible,
+.search-clear-btn:focus-visible,
+.finder-submit-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
 }
 .location-btn-sm:disabled {
   opacity: 0.7;
@@ -1029,10 +1130,15 @@ onMounted(async () => {
   border-radius: 12px;
   box-shadow: 0 10px 40px rgba(0,0,0,0.12), 0 2px 6px rgba(0,0,0,0.06);
   z-index: 50;
-  overflow: hidden;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  max-height: 320px;
+  overflow-y: auto;
 }
 .suggestion-item {
   width: 100%;
+  border-radius: 8px;
   padding: 12px 16px;
   border: none;
   background: #fff;
@@ -1047,8 +1153,7 @@ onMounted(async () => {
   gap: 10px;
   transition: background 0.15s ease;
 }
-.suggestion-item:hover,
-.suggestion-item:focus {
+.suggestion-item.active {
   background: var(--ud-primary-bg, #eff6ff);
   color: var(--ud-primary, #2563eb);
   outline: none;
@@ -1057,8 +1162,32 @@ onMounted(async () => {
   color: #94a3b8;
   font-size: 0.85rem;
 }
-.suggestion-item:hover i {
+.suggestion-item.active i,
+.suggestion-item.selected i {
   color: var(--ud-primary, #2563eb);
+}
+.suggestion-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.suggestion-count {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #64748b;
+  background: #f1f5f9;
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+.suggestion-item.active .suggestion-count {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+.suggestion-item.selected .suggestion-name {
+  font-weight: 700;
 }
 .fade-enter-active,
 .fade-leave-active {
@@ -1069,14 +1198,17 @@ onMounted(async () => {
   opacity: 0;
   transform: translateY(-4px);
 }
-.province-search-btn {
-  width: 50px;
+.finder-submit-btn {
+  gap: 8px;
+  padding: 0 20px;
   height: 50px;
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 0.95rem;
   border-radius: 12px;
   border: none;
   background: var(--ud-primary, #2563eb);
   color: #fff;
-  font-size: 1.05rem;
   cursor: pointer;
   transition: all 0.2s ease;
   display: flex;
@@ -1084,7 +1216,7 @@ onMounted(async () => {
   justify-content: center;
   flex-shrink: 0;
 }
-.province-search-btn:hover {
+.finder-submit-btn:hover {
   background: #1d4ed8;
   transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(37,99,235,0.3);
@@ -1099,94 +1231,6 @@ onMounted(async () => {
   margin: 0;
   font-size: 0.85rem;
   color: #dc2626;
-}
-.province-chips-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.chip-scroll-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  border: 1px solid #e2e8f0;
-  background: #fff;
-  color: #475569;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.65rem;
-  transition: all 0.15s ease;
-  flex-shrink: 0;
-}
-.chip-scroll-btn:hover {
-  background: #f1f5f9;
-  border-color: #cbd5e1;
-}
-.province-chips-scroll {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 2px 0;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  flex: 1;
-}
-.province-chips-scroll::-webkit-scrollbar { display: none; }
-.province-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 14px;
-  border-radius: 10px;
-  border: 1px solid #e2e8f0;
-  background: #fff;
-  color: #334155;
-  font-family: inherit;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.2s ease;
-  font-size: 0.82rem;
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.03);
-}
-.province-chip:hover {
-  border-color: var(--ud-primary, #2563eb);
-  background: var(--ud-primary-bg, #eff6ff);
-  color: var(--ud-primary, #2563eb);
-}
-.province-chip.active {
-  border-color: var(--ud-primary, #2563eb);
-  background: var(--ud-primary, #2563eb);
-  color: #fff;
-  box-shadow: 0 2px 8px rgba(37,99,235,0.2);
-}
-.province-chip-all-icon {
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.75rem;
-  opacity: 0.85;
-}
-.province-chip-label {
-  font-weight: 600;
-}
-.province-chip-count {
-  font-size: 0.62rem;
-  font-weight: 700;
-  background: rgba(0,0,0,0.06);
-  padding: 1px 8px;
-  border-radius: 20px;
-  min-width: 20px;
-  text-align: center;
-  line-height: 1.45;
-}
-.province-chip.active .province-chip-count {
-  background: rgba(255,255,255,0.25);
-  color: #fff;
 }
 
 /* ── Map Wrapper ── */
@@ -1447,6 +1491,14 @@ onMounted(async () => {
   .search-card-body {
     padding: 14px 18px 16px;
   }
+  .search-card-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+  .location-btn-sm {
+    align-self: flex-start;
+  }
   .shops-grid {
     grid-template-columns: 1fr;
     gap: 16px;
@@ -1463,6 +1515,18 @@ onMounted(async () => {
   }
 }
 @media (max-width: 480px) {
+  .finder-submit-btn {
+    width: 50px;
+    padding: 0;
+  }
+  .finder-submit-btn-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
   .hero-banner-section {
     min-height: 220px;
     padding: 20px 16px 28px;

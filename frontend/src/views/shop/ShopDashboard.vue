@@ -15,28 +15,102 @@
             <path d="M12 5v14M5 12h14"/>
           </svg>{{ $t('createShop') }}</button>
       </div>
-      <div class="stepper-track">
-        <div class="onboarding-steps">
-          <div class="step">
-            <span class="step-circle">1</span>
-            <span class="step-label">{{ $t('createShopProfile') }}</span>
-            <span class="step-line" aria-hidden="true"></span>
-          </div>
-          <div class="step">
-            <span class="step-circle">2</span>
-            <span class="step-label">{{ $t('addVehicles') }}</span>
-            <span class="step-line" aria-hidden="true"></span>
-          </div>
-          <div class="step">
-            <span class="step-circle">3</span>
-            <span class="step-label">{{ $t('receiveBookings') }}</span>
-          </div>
-        </div>
+    </div>
+
+    <!-- Shop not active yet: explain the admin review -->
+    <div v-if="hasShop && isShopWaitingReview" class="guide-banner guide-banner--info" role="status">
+      <span class="guide-banner-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M12 7v5l3 2"/>
+        </svg>
+      </span>
+      <div class="guide-banner-text">
+        <strong>{{ $t('ownerGuide.reviewTitle') }}</strong>
+        <span>{{ $t('ownerGuide.reviewDesc') }}</span>
       </div>
     </div>
 
+    <!-- Bookings waiting for the owner's answer -->
+    <div v-if="hasShop && pendingBookings > 0" class="guide-banner guide-banner--warn" role="status">
+      <span class="guide-banner-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="20" height="20">
+          <rect x="3" y="4" width="18" height="17" rx="2"/>
+          <path d="M8 2v4M16 2v4M3 10h18"/>
+          <path d="M12 14v3"/>
+        </svg>
+      </span>
+      <div class="guide-banner-text">
+        <strong>{{ $t('ownerGuide.pendingTitle', { count: pendingBookings }, pendingBookings) }}</strong>
+        <span>{{ $t('ownerGuide.pendingDesc') }}</span>
+      </div>
+      <button type="button" class="guide-btn guide-btn--primary" @click="$emit('review-pending')">{{ $t('ownerGuide.reviewNow') }}</button>
+    </div>
+
+    <!-- Getting started checklist -->
+    <div v-if="showGuide && !allDone" class="guide-card" :class="{ 'guide-card--onboarding': !hasShop }">
+      <div class="guide-head">
+        <div>
+          <h3 class="guide-title">{{ $t('ownerGuide.title') }}</h3>
+          <p class="guide-subtitle">{{ $t('ownerGuide.subtitle') }}</p>
+        </div>
+        <span class="guide-count">{{ $t('ownerGuide.progress', { done: doneCount, total: steps.length }) }}</span>
+      </div>
+      <div class="guide-progress" role="progressbar" :aria-valuenow="doneCount" aria-valuemin="0" :aria-valuemax="steps.length">
+        <div class="guide-progress-fill" :style="{ width: `${progressPct}%` }"></div>
+      </div>
+
+      <ol class="guide-steps">
+        <li
+          v-for="(step, idx) in steps"
+          :key="step.key"
+          class="guide-step"
+          :class="{ 'is-done': step.done, 'is-next': nextStep && nextStep.key === step.key }"
+        >
+          <span class="guide-step-mark" aria-hidden="true">
+            <svg v-if="step.done" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" width="16" height="16">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+            <template v-else>{{ idx + 1 }}</template>
+          </span>
+          <span class="guide-step-icon" aria-hidden="true" v-html="stepIcons[step.key]"></span>
+          <div class="guide-step-body">
+            <p class="guide-step-title">
+              {{ step.title }}
+              <span v-if="step.done" class="guide-step-tag guide-step-tag--done">{{ $t('ownerGuide.done') }}</span>
+              <span v-else-if="nextStep && nextStep.key === step.key" class="guide-step-tag">{{ $t('ownerGuide.nextStep') }}</span>
+            </p>
+            <p class="guide-step-desc">{{ step.done ? step.doneDesc : step.desc }}</p>
+          </div>
+          <button
+            v-if="!step.done && step.action"
+            type="button"
+            class="guide-btn"
+            :class="nextStep && nextStep.key === step.key ? 'guide-btn--primary' : 'guide-btn--ghost'"
+            :disabled="step.needsShop && !hasShop"
+            :title="step.needsShop && !hasShop ? $t('ownerGuide.createShopFirst') : ''"
+            @click="step.run()"
+          >{{ step.action }}</button>
+        </li>
+      </ol>
+    </div>
+
+    <!-- All steps done: small calm row that can be hidden for good -->
+    <div v-else-if="showGuide && allDone" class="guide-banner guide-banner--done" role="status">
+      <span class="guide-banner-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" width="20" height="20">
+          <polyline points="20 6 9 17 4 12"/>
+        </svg>
+      </span>
+      <div class="guide-banner-text">
+        <strong>{{ $t('ownerGuide.allDoneTitle') }}</strong>
+        <span>{{ $t('ownerGuide.allDoneDesc') }}</span>
+      </div>
+      <button type="button" class="guide-btn guide-btn--ghost" @click="dismissGuide">{{ $t('ownerGuide.hide') }}</button>
+    </div>
+
     <!-- Dashboard Content -->
-    <div v-else class="dashboard-content">
+    <div v-if="hasShop" class="dashboard-content">
       <!-- Quick Stats -->
       <div class="stats-grid">
         <div class="stat-card">
@@ -157,13 +231,15 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 
 const props = defineProps({
   hasShop: Boolean,
+  shop: { type: Object, default: null },
+  pendingBookings: { type: Number, default: 0 },
   totalBookings: { type: Number, default: 0 },
   totalEarnings: { type: Number, default: 0 },
   totalVehicles: { type: Number, default: 0 },
@@ -172,12 +248,118 @@ const props = defineProps({
   recentActivity: { type: Array, default: () => [] }
 })
 
-defineEmits(['create-shop', 'add-vehicle', 'navigate'])
+const emit = defineEmits(['create-shop', 'edit-shop', 'open-qr', 'add-vehicle', 'review-pending', 'navigate'])
 
 const formatCurrency = (value) => {
   const number = Number(value || 0)
   if (!Number.isFinite(number)) return '0'
   return number.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+// ─── Getting started checklist ──────────────────────────────────
+// Every step is detected from the owner's real data, never stored by hand.
+const hasValue = (value) => value !== null && value !== undefined && String(value).trim() !== ''
+
+const shopStatus = computed(() => String(props.shop?.status || '').trim().toLowerCase())
+const isShopWaitingReview = computed(() => ['pending', 'inactive'].includes(shopStatus.value))
+
+const hasPhoto = computed(() => hasValue(props.shop?.img_url) || hasValue(props.shop?.img_url_full))
+const hasLocation = computed(() =>
+  hasValue(props.shop?.map_url) || (hasValue(props.shop?.latitude) && hasValue(props.shop?.longitude))
+)
+const hasQr = computed(() => hasValue(props.shop?.qr_img_url) || hasValue(props.shop?.qr_img_url_full))
+
+const steps = computed(() => [
+  {
+    key: 'shop',
+    done: props.hasShop,
+    title: t('ownerGuide.stepShopTitle'),
+    desc: t('ownerGuide.stepShopDesc'),
+    doneDesc: t('ownerGuide.stepShopDone'),
+    action: t('ownerGuide.stepShopAction'),
+    needsShop: false,
+    run: () => emit('create-shop')
+  },
+  {
+    key: 'profile',
+    done: props.hasShop && hasPhoto.value && hasLocation.value,
+    title: t('ownerGuide.stepProfileTitle'),
+    desc: t('ownerGuide.stepProfileDesc'),
+    doneDesc: t('ownerGuide.stepProfileDone'),
+    action: t('ownerGuide.stepProfileAction'),
+    needsShop: true,
+    run: () => emit('edit-shop')
+  },
+  {
+    key: 'qr',
+    done: props.hasShop && hasQr.value,
+    title: t('ownerGuide.stepQrTitle'),
+    desc: t('ownerGuide.stepQrDesc'),
+    doneDesc: t('ownerGuide.stepQrDone'),
+    action: t('ownerGuide.stepQrAction'),
+    needsShop: true,
+    run: () => emit('open-qr')
+  },
+  {
+    key: 'vehicle',
+    done: props.hasShop && props.totalVehicles > 0,
+    title: t('ownerGuide.stepVehicleTitle'),
+    desc: t('ownerGuide.stepVehicleDesc'),
+    doneDesc: t('ownerGuide.stepVehicleDone'),
+    action: t('ownerGuide.stepVehicleAction'),
+    needsShop: true,
+    run: () => emit('add-vehicle')
+  },
+  {
+    key: 'booking',
+    done: props.hasShop && props.totalBookings > 0,
+    title: t('ownerGuide.stepBookingTitle'),
+    desc: t('ownerGuide.stepBookingDesc'),
+    doneDesc: t('ownerGuide.stepBookingDone'),
+    // Nothing to click while waiting — customers find the shop on their own.
+    action: '',
+    needsShop: true,
+    run: () => emit('navigate', 'bookings')
+  }
+])
+
+const doneCount = computed(() => steps.value.filter((step) => step.done).length)
+const allDone = computed(() => doneCount.value === steps.value.length)
+const progressPct = computed(() => Math.round((doneCount.value / steps.value.length) * 100))
+const nextStep = computed(() => steps.value.find((step) => !step.done) || null)
+
+// Hiding the finished checklist is remembered per shop on this device.
+const guideKey = computed(() => (props.shop?.id ? `shop-guide-dismissed-${props.shop.id}` : ''))
+const readDismissed = () => {
+  if (!guideKey.value) return false
+  try {
+    return localStorage.getItem(guideKey.value) === '1'
+  } catch {
+    return false
+  }
+}
+const dismissed = ref(readDismissed())
+watch(guideKey, () => { dismissed.value = readDismissed() })
+
+const showGuide = computed(() => !(allDone.value && dismissed.value))
+
+const dismissGuide = () => {
+  dismissed.value = true
+  if (!guideKey.value) return
+  try {
+    localStorage.setItem(guideKey.value, '1')
+  } catch {
+    // Storage blocked (private mode): hiding still works for this visit.
+  }
+}
+
+// Simple line icons (static markup) for each step.
+const stepIcons = {
+  shop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v2a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0z"/><path d="M5 13v8h14v-8"/><path d="M10 21v-4h4v4"/></svg>',
+  profile: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
+  qr: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 20h4v-3"/></svg>',
+  vehicle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6.5" cy="17.5" r="3.5"/><circle cx="17.5" cy="17.5" r="3.5"/><path d="M7 17.5h4.5l2.5-4.5h3.5"/><path d="M14 13h2.8l1.8 3.2"/></svg>',
+  booking: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M8 2v4M16 2v4M3 10h18"/><path d="m9.5 15 2 2 4-4"/></svg>'
 }
 </script>
 
@@ -194,7 +376,8 @@ const formatCurrency = (value) => {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 40px 32px 52px;
+  padding: 40px 32px 36px;
+  margin-bottom: 16px;
   background: #ffffff;
   border-radius: 20px;
   border: 1px solid #eef0f4;
@@ -219,7 +402,7 @@ const formatCurrency = (value) => {
   flex-direction: column;
   align-items: center;
   gap: 0;
-  margin-bottom: 32px;
+  margin-bottom: 0;
 }
 
 .onboarding-icon {
@@ -359,6 +542,281 @@ const formatCurrency = (value) => {
 
 .step:last-child .step-line {
   display: none;
+}
+
+/* ─── Getting started guide ──────────────────────────────────── */
+.guide-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid #dbeafe;
+  background: #eff6ff;
+  margin-bottom: 16px;
+}
+
+.guide-banner-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: #dbeafe;
+  color: #2563eb;
+}
+
+.guide-banner-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.guide-banner-text strong {
+  font-size: 0.88rem;
+  color: #0f172a;
+}
+
+.guide-banner-text span {
+  font-size: 0.8rem;
+  color: #475569;
+  line-height: 1.45;
+}
+
+.guide-banner--warn {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.guide-banner--warn .guide-banner-icon {
+  background: #fef3c7;
+  color: #d97706;
+}
+
+.guide-banner--done {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.guide-banner--done .guide-banner-icon {
+  background: #dcfce7;
+  color: #16a34a;
+}
+
+.guide-card {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 18px 18px 8px;
+  margin-bottom: 24px;
+}
+
+.guide-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.guide-title {
+  font-size: 1rem;
+  font-weight: 800;
+  color: #0f172a;
+  margin: 0 0 2px;
+}
+
+.guide-subtitle {
+  font-size: 0.8rem;
+  color: #64748b;
+  margin: 0;
+}
+
+.guide-count {
+  flex-shrink: 0;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #2563eb;
+  background: #eff6ff;
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+
+.guide-progress {
+  height: 8px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+
+.guide-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: #2563eb;
+  transition: width 400ms ease;
+}
+
+.guide-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.guide-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 4px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.guide-step:last-child {
+  border-bottom: none;
+}
+
+.guide-step.is-next {
+  background: #f8fafc;
+  border-radius: 12px;
+  padding: 12px 10px;
+  border-bottom-color: transparent;
+}
+
+.guide-step-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8rem;
+  font-weight: 700;
+  border: 2px solid #cbd5e1;
+  color: #64748b;
+  background: #fff;
+}
+
+.guide-step.is-next .guide-step-mark {
+  border-color: #2563eb;
+  color: #2563eb;
+}
+
+.guide-step.is-done .guide-step-mark {
+  border-color: #16a34a;
+  background: #16a34a;
+  color: #fff;
+}
+
+.guide-step-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.guide-step-icon :deep(svg) {
+  width: 18px;
+  height: 18px;
+}
+
+.guide-step.is-done .guide-step-icon {
+  background: #f1f5f9;
+  color: #94a3b8;
+}
+
+.guide-step-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.guide-step-title {
+  margin: 0 0 2px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #0f172a;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.guide-step.is-done .guide-step-title {
+  color: #64748b;
+}
+
+.guide-step-desc {
+  margin: 0;
+  font-size: 0.78rem;
+  color: #64748b;
+  line-height: 1.45;
+}
+
+.guide-step-tag {
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #2563eb;
+  background: #dbeafe;
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.guide-step-tag--done {
+  color: #16a34a;
+  background: #dcfce7;
+}
+
+.guide-btn {
+  flex-shrink: 0;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  border-radius: 10px;
+  padding: 9px 14px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background 180ms ease, border-color 180ms ease, color 180ms ease;
+  white-space: nowrap;
+}
+
+.guide-btn--primary {
+  background: #2563eb;
+  color: #fff;
+}
+
+.guide-btn--primary:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.guide-btn--ghost {
+  background: #fff;
+  color: #2563eb;
+  border-color: #dbeafe;
+}
+
+.guide-btn--ghost:hover:not(:disabled) {
+  background: #eff6ff;
+}
+
+.guide-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.guide-btn:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
 }
 
 /* ─── Stats Grid ─────────────────────────────────────────────── */
@@ -534,6 +992,22 @@ const formatCurrency = (value) => {
 
 /* ─── Responsive ─────────────────────────────────────────────── */
 @media (max-width: 768px) {
+  .guide-step {
+    flex-wrap: wrap;
+  }
+  .guide-step .guide-btn {
+    margin-left: 40px;
+    width: calc(100% - 40px);
+  }
+  .guide-step-icon {
+    display: none;
+  }
+  .guide-banner {
+    flex-wrap: wrap;
+  }
+  .guide-banner .guide-btn {
+    width: 100%;
+  }
   .stats-grid {
     grid-template-columns: repeat(2, 1fr);
   }

@@ -60,6 +60,11 @@ const switchLang = (code) => {
 </script>
 
 <style scoped>
+/* Labels always follow the button colour, even inside pages with generic span styles. */
+.lang-switcher__btn .lang-switcher__label {
+  color: inherit;
+}
+
 .lang-switcher {
   display: inline-flex;
   align-items: center;

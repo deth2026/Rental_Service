@@ -130,6 +130,11 @@ const sections = computed(() => [
 ]);
 
 const active = ref("dashboard");
+// Tab the Bookings section opens on (e.g. "pending" from the dashboard's "Review now").
+const bookingsInitialTab = ref("all");
+watch(active, (section, previous) => {
+  if (previous === "bookings" && section !== "bookings") bookingsInitialTab.value = "all";
+});
 const isSidebarCollapsed = ref(false);
 const sidebarWidth = computed(() => (isSidebarCollapsed.value ? 84 : 272));
 const sessionUser = ref(getSessionUser() || {});
@@ -1095,6 +1100,40 @@ const todayBookings = computed(
     }).length,
 );
 const totalVehicles = computed(() => vehicles.value.length);
+// Bookings still waiting for the owner to confirm or decline.
+const pendingBookingsCount = computed(
+  () => bookings.value.filter((b) => String(b?.status || "").trim().toLowerCase() === "pending").length
+);
+
+// Getting-started guide: open Settings and bring the payment QR card into view.
+const goToPaymentQr = () => {
+  active.value = "settings";
+  let tries = 0;
+  const focusQrCard = () => {
+    const card = document.querySelector(".settings-view .qr-body")?.closest(".settings-card");
+    if (card) {
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    tries += 1;
+    // Settings loads the shop asynchronously; retry briefly until the card renders.
+    if (tries < 15) setTimeout(focusQrCard, 150);
+  };
+  setTimeout(focusQrCard, 0);
+};
+
+// One plain-language line under each section title.
+const sectionDescriptions = computed(() => ({
+  dashboard: t("ownerGuide.pageDesc.dashboard"),
+  "my-shop": t("ownerGuide.pageDesc.myShop"),
+  vehicles: t("ownerGuide.pageDesc.vehicles"),
+  bookings: t("ownerGuide.pageDesc.bookings"),
+  payments: t("ownerGuide.pageDesc.payments"),
+  reviews: t("ownerGuide.pageDesc.reviews"),
+  coupons: t("ownerGuide.pageDesc.coupons"),
+  notifications: t("ownerGuide.pageDesc.notifications"),
+  settings: t("ownerGuide.pageDesc.settings"),
+}));
 const availableVehicles = computed(
   () => vehicles.value.filter((v) => v.status === "Available").length,
 );
@@ -1542,7 +1581,10 @@ const iconSvg = (name) => {
               iconSvg(sections.find((s) => s.id === active)?.icon || 'grid')
             "
           ></span>
-          <h1>{{ sections.find((s) => s.id === active)?.label || t('shopDashboardTitle') }}</h1>
+          <div class="topbar-titles">
+            <h1>{{ sections.find((s) => s.id === active)?.label || t('shopDashboardTitle') }}</h1>
+            <p v-if="sectionDescriptions[active]" class="topbar-desc">{{ sectionDescriptions[active] }}</p>
+          </div>
         </div>
         <div class="topbar-right">
           <!-- Language Toggle -->
@@ -1671,6 +1713,8 @@ const iconSvg = (name) => {
         <ShopDashboard
           v-else
           :has-shop="!!shop?.id"
+          :shop="shop"
+          :pending-bookings="pendingBookingsCount"
           :total-bookings="totalBookings"
           :total-earnings="totalEarnings"
           :total-vehicles="totalVehicles"
@@ -1678,7 +1722,10 @@ const iconSvg = (name) => {
           :is-loading="isLoadingDashboard"
           :recent-activity="histories"
           @create-shop="openShopModal"
+          @edit-shop="openShopModal"
+          @open-qr="goToPaymentQr"
           @add-vehicle="active = 'vehicles'; openCreate()"
+          @review-pending="bookingsInitialTab = 'pending'; active = 'bookings'"
           @navigate="(section) => active = section"
         />
       </section>
@@ -1700,7 +1747,7 @@ const iconSvg = (name) => {
       </section>
 
       <section v-else-if="active === 'bookings'" class="bookings-view">
-        <Bookings @changed="onChildChanged" />
+        <Bookings :initial-tab="bookingsInitialTab" @changed="onChildChanged" />
       </section>
 
       <section v-else-if="active === 'vehicles'" class="panel">
@@ -1878,8 +1925,15 @@ const iconSvg = (name) => {
 
         <!-- Content -->
         <div class="add-vehicle-content">
-          <!-- Left Column -->
+          <!-- Left Column: step 1 -->
           <div class="add-vehicle-left">
+            <div class="vehicle-step-head">
+              <span class="vehicle-step-num" aria-hidden="true">1</span>
+              <div>
+                <strong>{{ $t('ownerGuide.vehicleForm.step1') }}</strong>
+                <small>{{ $t('ownerGuide.vehicleForm.step1Hint') }}</small>
+              </div>
+            </div>
             <!-- Vehicle Information -->
             <div class="form-card">
               <h3 class="card-title">{{ $t('vehicleIdentification') }}</h3>
@@ -1916,40 +1970,6 @@ const iconSvg = (name) => {
                 </div>
               </div>
             </div>
-            <!-- Vehicle Information -->
-            <div class="form-card" v-if="!isBicycleForm">
-              <h3 class="card-title">{{ $t('booking') }}</h3>
-              <div class="form-group">
-
-                  <label>{{ $t('riderDetails') }}</label>
-                  <select v-model="form.riderDetails">
-                    <option value="" disabled>{{ $t('selectRiderDetails') }}</option>
-                    <option value="1 Rider">{{ $t('oneRider') }}</option>
-                    <option value="2 Riders">{{ $t('twoRiders') }}</option>
-                    <option value="3 Riders">{{ $t('threeRiders') }}</option>
-                    <option value="4+ Riders">{{ $t('fourRiders') }}</option>
-                  </select>
-              </div>
-              <div class="form-row">
-                <div class="form-group">
-                  <label>{{ $t('insuranceFee') }}</label>
-                  <input
-                    v-model="form.insuranceFee"
-                    type="number"
-                    placeholder="$ 0.00"
-                  />
-                </div>
-                <div class="form-group">
-                  <label>{{ $t('taxesFees') }}</label>
-                  <input
-                    v-model="form.taxesFee"
-                    type="number"
-                    placeholder="$ 0.00"
-                  />
-                </div>
-              </div>
-            </div>
-
             <!-- Description -->
             <div class="form-card">
               <h3 class="card-title">{{ $t('shopDescription') }}</h3>
@@ -1987,8 +2007,15 @@ const iconSvg = (name) => {
             </div>
           </div>
 
-          <!-- Right Column -->
+          <!-- Right Column: steps 2 and 3 -->
           <div class="add-vehicle-right">
+            <div class="vehicle-step-head">
+              <span class="vehicle-step-num" aria-hidden="true">2</span>
+              <div>
+                <strong>{{ $t('ownerGuide.vehicleForm.step2') }}</strong>
+                <small>{{ $t('ownerGuide.vehicleForm.step2Hint') }}</small>
+              </div>
+            </div>
             <!-- Pricing & Status -->
             <div class="form-card">
               <h3 class="card-title">{{ $t('pricingAndStatus') }}</h3>
@@ -2014,6 +2041,47 @@ const iconSvg = (name) => {
               </div>
             </div>
 
+            <!-- Riders & extra fees (moved next to pricing) -->
+            <div class="form-card" v-if="!isBicycleForm">
+              <h3 class="card-title">{{ $t('booking') }}</h3>
+              <div class="form-group">
+
+                  <label>{{ $t('riderDetails') }}</label>
+                  <select v-model="form.riderDetails">
+                    <option value="" disabled>{{ $t('selectRiderDetails') }}</option>
+                    <option value="1 Rider">{{ $t('oneRider') }}</option>
+                    <option value="2 Riders">{{ $t('twoRiders') }}</option>
+                    <option value="3 Riders">{{ $t('threeRiders') }}</option>
+                    <option value="4+ Riders">{{ $t('fourRiders') }}</option>
+                  </select>
+              </div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>{{ $t('insuranceFee') }}</label>
+                  <input
+                    v-model="form.insuranceFee"
+                    type="number"
+                    placeholder="$ 0.00"
+                  />
+                </div>
+                <div class="form-group">
+                  <label>{{ $t('taxesFees') }}</label>
+                  <input
+                    v-model="form.taxesFee"
+                    type="number"
+                    placeholder="$ 0.00"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div class="vehicle-step-head">
+              <span class="vehicle-step-num" aria-hidden="true">3</span>
+              <div>
+                <strong>{{ $t('ownerGuide.vehicleForm.step3') }}</strong>
+                <small>{{ $t('ownerGuide.vehicleForm.step3Hint') }}</small>
+              </div>
+            </div>
             <!-- Vehicle Photos -->
             <div class="form-card">
               <h3 class="card-title">{{ $t('vehiclePhotos') }}</h3>
@@ -2903,6 +2971,29 @@ const iconSvg = (name) => {
   text-overflow: ellipsis;
   color: #0f172a;
   letter-spacing: -0.01em;
+}
+
+.topbar-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.topbar-desc {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 768px) {
+  .topbar-desc {
+    display: none;
+  }
 }
 
 .topbar-left {
@@ -4576,6 +4667,41 @@ textarea {
   padding: 24px;
   overflow-y: auto;
   flex: 1;
+}
+
+.vehicle-step-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: -8px;
+}
+
+.vehicle-step-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #2563eb;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.vehicle-step-head strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.vehicle-step-head small {
+  display: block;
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.4;
 }
 
 .add-vehicle-left,

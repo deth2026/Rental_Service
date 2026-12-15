@@ -1,263 +1,218 @@
 <template>
-  <div class="auth-container" style="min-height: 100vh">
-    <!-- LEFT SIDE -->
-    <div class="left">
-      <div class="overlay">
-         <div class="logo">
-           <Logo src="/Images/logo-removebg.png" size="lg" :showTagline="false" />
-         </div>
-
-        <div class="left-content">
-          <div class="hero-badge">              <span class="hero-badge-dot"></span>
-            {{ $t('appTagline') }}
-          </div>
-          <h1>{{ $t('startYourJourney') }}<br /><span class="journey-highlight">{{ $t('inMinutes') }}</span></h1>
-          <p>{{ $t('authHeroDesc') }}</p>
-        </div>
-
-        <div class="review-card">
-          <p class="review-text">
-            <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
-            {{ $t('authValueTitle') }}
-          </p>
-          <div class="review-user">
-            <span>{{ $t('authValueDesc') }}</span>
-          </div>
-        </div>
+  <AuthShell>
+    <div class="auth-progress">
+      <p class="auth-progress__label">{{ $t('authStepOf', { current: step, total: 2 }) }}</p>
+      <div class="auth-progress__bar" aria-hidden="true">
+        <span class="is-done"></span>
+        <span :class="{ 'is-done': step === 2 }"></span>
       </div>
     </div>
 
-    <!-- RIGHT SIDE --> 
-  <div class="right">
+    <!-- STEP 1: account type -->
+    <template v-if="step === 1">
+      <header class="auth-head">
+        <h1 class="auth-title">{{ $t('authWhoAreYou') }}</h1>
+        <p class="auth-subtitle">{{ $t('authWhoAreYouDesc') }}</p>
+      </header>
 
-      <!-- Floating decorative elements for right side -->
-      <div class="right-decor">
-        <div class="decor-circle circle-1"></div>
-        <div class="decor-circle circle-2"></div>
-        <div class="decor-circle circle-3"></div>
-        <div class="decor-dot dot-1"></div>
-        <div class="decor-dot dot-2"></div>
-        <div class="decor-dot dot-3"></div>
-        <div class="decor-dot dot-4"></div>
+      <RolePicker v-model="selectedRole" name="register-role" />
+
+      <button type="button" class="auth-btn auth-btn--primary auth-btn--block" @click="goToDetails">
+        <span>{{ $t('authContinue') }}</span>
+        <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+      </button>
+    </template>
+
+    <!-- STEP 2: details -->
+    <template v-else>
+      <header class="auth-head">
+        <h1 class="auth-title">{{ $t('authYourDetails') }}</h1>
+        <p class="auth-subtitle">
+          {{ $t('authSigningUpAs', { role: roleLabel }) }}
+          <button type="button" class="auth-link auth-link--button" @click="changeRole">{{ $t('changeRole') }}</button>
+        </p>
+      </header>
+
+      <div aria-live="assertive">
+        <div v-if="successMessage" class="auth-alert auth-alert--success" role="status">
+          <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+          <span>{{ successMessage }}</span>
+        </div>
+        <div v-else-if="Object.keys(errors).length > 0" class="auth-alert auth-alert--error" role="alert">
+          <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+          <span>
+            {{ $t('pleaseFixErrorsBelowToContinue') }}
+            <template v-for="(message, index) in otherErrors" :key="index"><br />{{ message }}</template>
+          </span>
+        </div>
       </div>
-      <div class="form-box">
-        <div class="form-header">
-          <h2>{{ $t('createAccount') }}</h2>
-          <p class="subtitle">{{ $t('registerDescription') }}</p>
-        </div>
 
-        <!-- Selected Role Display -->
-        <div class="selected-role" v-if="selectedRole">
-          <span class="role-label">{{ $t('selectedRole') }}:</span>
-          <span class="role-badge" :data-role="selectedRole">{{
-            selectedRole === "shop_owner" ? $t('shopOwner') : $t('customer')
-          }}</span>
-          <button type="button" @click="changeRole" class="change-role-btn">{{ $t('changeRole') }}</button>
-        </div>
-
-        <!-- Success Message -->
-        <div class="message-block success" v-if="successMessage">
-          <span class="message-icon">✓</span>
-          <span class="message-text">{{ successMessage }}</span>
-        </div>
-
-        <!-- Error Message -->
-        <div
-          class="message-block error"
-          v-if="Object.keys(errors).length > 0 && !successMessage"
-        >
-          <span class="message-icon">✗</span>
-          <span class="message-text">{{ $t('pleaseFixErrorsBelowToContinue') }}</span>
-        </div>
-
-        <form @submit.prevent="handleRegister" novalidate>
-          <div class="form-group">
-            <label><span class="required-star">*</span> {{ $t('fullName') }}</label>
+      <form class="auth-form" @submit.prevent="handleRegister" novalidate>
+        <div class="auth-field">
+          <label class="auth-label" for="reg-name">{{ $t('fullName') }}</label>
+          <div class="auth-input" :class="{ 'has-error': errors.fullName }">
+            <i class="fa-solid fa-user auth-input__icon" aria-hidden="true"></i>
             <input
+              id="reg-name"
+              ref="nameInput"
               type="text"
-              :placeholder="$t('fullName')"
+              autocomplete="name"
+              :placeholder="$t('authNamePlaceholder')"
               v-model="form.fullName"
-              :class="{ error: errors.fullName }"
+              :aria-invalid="errors.fullName ? 'true' : 'false'"
+              aria-describedby="reg-name-error"
               required
             />
-            <span class="error-text" v-if="errors.fullName">{{
-              errors.fullName
-            }}</span>
           </div>
+          <div id="reg-name-error" aria-live="polite">
+            <p v-if="errors.fullName" class="auth-field__error">{{ errors.fullName }}</p>
+          </div>
+        </div>
 
-          <div class="form-group">
-            <label><span class="required-star">*</span> {{ $t('emailAddress') }}</label>
+        <div class="auth-field">
+          <label class="auth-label" for="reg-email">{{ $t('emailAddress') }}</label>
+          <div class="auth-input" :class="{ 'has-error': errors.email }">
+            <i class="fa-solid fa-envelope auth-input__icon" aria-hidden="true"></i>
             <input
+              id="reg-email"
               type="email"
+              inputmode="email"
+              autocomplete="email"
               placeholder="name@example.com"
               v-model="form.email"
-              :class="{ error: errors.email }"
+              :aria-invalid="errors.email ? 'true' : 'false'"
+              aria-describedby="reg-email-error"
               required
             />
-            <span class="error-text" v-if="errors.email">{{
-              errors.email
-            }}</span>
           </div>
-
-          <div class="form-group">
-            <label><span class="required-star">*</span> {{ $t('phoneNumber') }}</label>
-            <input
-              type="tel"
-              placeholder="+855 12 345 678"
-              v-model="form.phone"
-              :class="{ error: errors.phone }"
-              required
-            />
-            <span class="error-text" v-if="errors.phone">{{
-              errors.phone
-            }}</span>
+          <div id="reg-email-error" aria-live="polite">
+            <p v-if="errors.email" class="auth-field__error">{{ errors.email }}</p>
           </div>
-
-          <div class="row">
-            <div class="form-group">
-              <label><span class="required-star">*</span> {{ $t('password') }}</label>
-              <div class="password-input-wrapper">
-                <input
-                  :type="showPassword ? 'text' : 'password'"
-                  placeholder="••••••••"
-                  v-model="form.password"
-                  :class="{ error: errors.password }"
-                  autocomplete="new-password"
-                  required
-                />
-                <button
-                  type="button"
-                  class="toggle-password"
-                  :aria-label="showPassword ? $t('hidePassword') : $t('showPassword')"
-                  @click="showPassword = !showPassword"
-                >
-                  <svg
-                    v-if="showPassword"
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="20"
-                    height="20"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <path
-                      d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"
-                    ></path>
-                    <circle cx="12" cy="12" r="3"></circle>
-                  </svg>
-                  <svg
-                    v-else
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="20"
-                    height="20"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <path
-                      d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"
-                    ></path>
-                    <line x1="1" y1="1" x2="23" y2="23"></line>
-                  </svg>
-                </button>
-              </div>
-              <span class="error-text" v-if="errors.password">{{
-                errors.password
-              }}</span>
-              <span v-else class="password-hint">{{ $t('min8CharsUppercaseLowercaseNumberSpecialCharacter') }}</span>
-            </div>
-            <div class="form-group">
-              <label><span class="required-star">*</span> {{ $t('confirmPassword') }}</label>
-              <div class="password-input-wrapper">
-                <input
-                  :type="showConfirmPassword ? 'text' : 'password'"
-                  placeholder="••••••••"
-                  v-model="form.confirmPassword"
-                  :class="{ error: errors.confirmPassword }"
-                  required
-                />
-                <button
-                  type="button"
-                  class="toggle-password"
-                  :aria-label="showConfirmPassword ? $t('hidePassword') : $t('showPassword')"
-                  @click="showConfirmPassword = !showConfirmPassword"
-                >
-                  <svg
-                    v-if="showConfirmPassword"
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="20"
-                    height="20"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <path
-                      d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"
-                    ></path>
-                    <circle cx="12" cy="12" r="3"></circle>
-                  </svg>
-                  <svg
-                    v-else
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="20"
-                    height="20"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                  >
-                    <path
-                      d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"
-                    ></path>
-                    <line x1="1" y1="1" x2="23" y2="23"></line>
-                  </svg>
-                </button>
-              </div>
-              <span class="error-text" v-if="errors.confirmPassword">{{
-                errors.confirmPassword
-              }}</span>
-            </div>
-          </div>
-
-          <button type="submit" class="login-btn" :disabled="isLoading">
-            <span v-if="!isLoading">{{ $t('register') }}</span>
-            <span v-else>{{ $t('register') }}...</span>
-          </button>
-        </form>
-
-        <div class="register-prompt">
-          <span>{{ $t('haveAccount') }}</span>
-          <router-link to="/login" class="register-link">{{ $t('loginLink') }}</router-link>
         </div>
 
-        <p class="terms">
-          {{ $t('termsRegister') }}
-        </p>
-      </div>
-    </div>
-  </div>
+        <div class="auth-field">
+          <label class="auth-label" for="reg-phone">{{ $t('phoneNumber') }}</label>
+          <div class="auth-input" :class="{ 'has-error': errors.phone }">
+            <i class="fa-solid fa-phone auth-input__icon" aria-hidden="true"></i>
+            <input
+              id="reg-phone"
+              type="tel"
+              inputmode="tel"
+              autocomplete="tel"
+              placeholder="+855 12 345 678"
+              v-model="form.phone"
+              :aria-invalid="errors.phone ? 'true' : 'false'"
+              aria-describedby="reg-phone-hint reg-phone-error"
+              required
+            />
+          </div>
+          <p id="reg-phone-hint" class="auth-field__hint">{{ $t('authPhoneHint') }}</p>
+          <div id="reg-phone-error" aria-live="polite">
+            <p v-if="errors.phone" class="auth-field__error">{{ errors.phone }}</p>
+          </div>
+        </div>
+
+        <div class="auth-field">
+          <label class="auth-label" for="reg-password">{{ $t('password') }}</label>
+          <div class="auth-input" :class="{ 'has-error': errors.password }">
+            <i class="fa-solid fa-lock auth-input__icon" aria-hidden="true"></i>
+            <input
+              id="reg-password"
+              :type="showPassword ? 'text' : 'password'"
+              autocomplete="new-password"
+              :placeholder="$t('authPasswordCreatePlaceholder')"
+              v-model="form.password"
+              :aria-invalid="errors.password ? 'true' : 'false'"
+              aria-describedby="reg-password-rules reg-password-error"
+              required
+            />
+            <button
+              type="button"
+              class="auth-input__toggle"
+              :aria-label="showPassword ? $t('hidePassword') : $t('showPassword')"
+              :aria-pressed="showPassword ? 'true' : 'false'"
+              @click="showPassword = !showPassword"
+            >
+              <i :class="['fa-solid', showPassword ? 'fa-eye-slash' : 'fa-eye']" aria-hidden="true"></i>
+            </button>
+          </div>
+          <div id="reg-password-rules" class="auth-rules">
+            <p class="auth-rules__title">{{ $t('authPwChecklistLabel') }}</p>
+            <ul class="auth-rules__list">
+              <li v-for="rule in passwordChecks" :key="rule.key" :class="{ 'is-ok': rule.ok }">
+                <i :class="['fa-solid', rule.ok ? 'fa-circle-check' : 'fa-circle']" aria-hidden="true"></i>
+                <span>{{ rule.label }}</span>
+              </li>
+            </ul>
+          </div>
+          <div id="reg-password-error" aria-live="polite">
+            <p v-if="errors.password" class="auth-field__error">{{ errors.password }}</p>
+          </div>
+        </div>
+
+        <div class="auth-field">
+          <label class="auth-label" for="reg-confirm">{{ $t('confirmPassword') }}</label>
+          <div class="auth-input" :class="{ 'has-error': errors.confirmPassword }">
+            <i class="fa-solid fa-lock auth-input__icon" aria-hidden="true"></i>
+            <input
+              id="reg-confirm"
+              :type="showConfirmPassword ? 'text' : 'password'"
+              autocomplete="new-password"
+              :placeholder="$t('authConfirmPlaceholder')"
+              v-model="form.confirmPassword"
+              :aria-invalid="errors.confirmPassword ? 'true' : 'false'"
+              aria-describedby="reg-confirm-status"
+              required
+            />
+            <button
+              type="button"
+              class="auth-input__toggle"
+              :aria-label="showConfirmPassword ? $t('hidePassword') : $t('showPassword')"
+              :aria-pressed="showConfirmPassword ? 'true' : 'false'"
+              @click="showConfirmPassword = !showConfirmPassword"
+            >
+              <i :class="['fa-solid', showConfirmPassword ? 'fa-eye-slash' : 'fa-eye']" aria-hidden="true"></i>
+            </button>
+          </div>
+          <div id="reg-confirm-status" aria-live="polite">
+            <p v-if="errors.confirmPassword" class="auth-field__error">{{ errors.confirmPassword }}</p>
+            <p v-else-if="passwordsMatch" class="auth-field__ok">
+              <i class="fa-solid fa-check" aria-hidden="true"></i> {{ $t('authPasswordsMatch') }}
+            </p>
+          </div>
+        </div>
+
+        <div class="auth-actions">
+          <button type="button" class="auth-btn auth-btn--ghost" :disabled="isLoading" @click="changeRole">
+            <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
+            <span>{{ $t('back') }}</span>
+          </button>
+          <button type="submit" class="auth-btn auth-btn--primary auth-btn--grow" :disabled="isLoading" :aria-busy="isLoading ? 'true' : 'false'">
+            <span v-if="isLoading" class="auth-spinner" aria-hidden="true"></span>
+            <span>{{ isLoading ? $t('authCreatingAccount') : $t('authCreateAccountBtn') }}</span>
+          </button>
+        </div>
+      </form>
+    </template>
+
+    <p class="auth-switch">
+      {{ $t('haveAccount') }}
+      <RouterLink to="/login" class="auth-link">{{ $t('authSignInAction') }}</RouterLink>
+    </p>
+
+    <p class="auth-terms">{{ $t('termsRegister') }}</p>
+  </AuthShell>
 </template>
 
 <script setup>
 import { API_BASE } from '@/services/apiBase'
-import { reactive, ref } from "vue";
+import { computed, nextTick, reactive, ref } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { setSession } from "../../services/auth";
 import { useToast } from "../../composables/useToast";
-import "../../css/login.css";
-import Logo from '@/components/Logo.vue'
+import AuthShell from "./AuthShell.vue";
+import RolePicker from "./RolePicker.vue";
 
 const { t } = useI18n();
 
@@ -271,8 +226,18 @@ const showPassword = ref(false);
 const showConfirmPassword = ref(false);
 
 // Only customers and shop owners can sign up; anything else falls back to customer.
-const requestedRole = String(route.query.role || "customer");
+const requestedRole = String(route.query.role || "");
+const hasRoleFromLink = requestedRole === "customer" || requestedRole === "shop_owner";
 const selectedRole = ref(requestedRole === "shop_owner" ? "shop_owner" : "customer");
+
+// Step 1: choose the account type. Step 2: personal details.
+// Links that already carry ?role= (e.g. from /chooserole) open straight on step 2.
+const step = ref(hasRoleFromLink ? 2 : 1);
+const nameInput = ref(null);
+
+const roleLabel = computed(() =>
+  selectedRole.value === "shop_owner" ? t("shopOwner") : t("customer")
+);
 
 const form = reactive({
   fullName: "",
@@ -290,6 +255,36 @@ const isStrongPassword = (value) =>
   /[a-z]/.test(value) &&
   /[0-9]/.test(value) &&
   /[^A-Za-z0-9]/.test(value);
+
+// Live checklist shown under the password field.
+const passwordChecks = computed(() => {
+  const value = form.password;
+  return [
+    { key: "length", label: t("authPwRuleLength"), ok: value.length >= 8 },
+    { key: "case", label: t("authPwRuleCase"), ok: /[A-Z]/.test(value) && /[a-z]/.test(value) },
+    { key: "number", label: t("authPwRuleNumber"), ok: /[0-9]/.test(value) },
+    { key: "symbol", label: t("authPwRuleSymbol"), ok: /[^A-Za-z0-9]/.test(value) },
+  ];
+});
+
+const passwordsMatch = computed(
+  () => form.confirmPassword.length > 0 && form.password === form.confirmPassword
+);
+
+// Server errors for fields that have no input on this form (e.g. role).
+const FIELD_KEYS = ["fullName", "email", "phone", "password", "confirmPassword"];
+const otherErrors = computed(() =>
+  Object.entries(errors.value)
+    .filter(([key]) => !FIELD_KEYS.includes(key))
+    .map(([, message]) => message)
+);
+
+const goToDetails = async () => {
+  form.role = selectedRole.value;
+  step.value = 2;
+  await nextTick();
+  nameInput.value?.focus();
+};
 
 const validateForm = () => {
   const newErrors = {};
@@ -413,10 +408,7 @@ const handleRegister = async () => {
 };
 
 const changeRole = () => {
-  router.push("/chooserole");
+  errors.value = {};
+  step.value = 1;
 };
 </script>
-
-<style>
-@import "../../css/register.css";
-</style>

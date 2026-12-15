@@ -11,7 +11,10 @@ const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 
-const activeTab = ref('all')
+// ?tab=active|inactive preselects a tab (used by the dashboard's "Needs your attention" links).
+const SHOP_TABS = ['all', 'active', 'inactive']
+const tabFromQuery = (value) => (SHOP_TABS.includes(String(value || '')) ? String(value) : null)
+const activeTab = ref(tabFromQuery(route.query.tab) || 'all')
 const sortKey = ref('newest')
 const page = ref(1)
 const perPage = 6
@@ -405,6 +408,14 @@ const disable = async (shop) => {
     statusChangingShopId.value = null
   }
 }
+
+watch(
+  () => route.query.tab,
+  (value) => {
+    const tab = tabFromQuery(value)
+    if (tab) activeTab.value = tab
+  }
+)
 
 watch(
   () => route.query.create,

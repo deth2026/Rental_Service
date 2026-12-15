@@ -16,7 +16,11 @@ const emit = defineEmits(['changed'])
 const { t } = useI18n()
 const toast = useToast()
 
-const activeTab = ref('all')
+const props = defineProps({
+  initialTab: { type: String, default: 'all' },
+})
+const BOOKING_TABS = ['all', 'pending', 'confirmed', 'completed', 'cancelled']
+const activeTab = ref(BOOKING_TABS.includes(props.initialTab) ? props.initialTab : 'all')
 const searchQuery = ref('')
 const visibleCount = ref(4)
 const bookings = ref([])

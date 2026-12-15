@@ -7,6 +7,7 @@ import { useAdminStore } from '../../stores/adminStore.js'
 import { useToast } from '../../composables/useToast.js'
 import userService from '../../services/userService.js'
 import CountUp from '../../components/CountUp.vue'
+import { useNotifications } from '../../composables/useNotifications'
 
 const { t } = useI18n()
 
@@ -208,6 +209,26 @@ const onReactivate = async (shop) => {
   }
 }
 
+// ─── "Needs your attention": real counts, each with one button that goes straight to the work ───
+const { unreadCount } = useNotifications()
+const attentionItems = computed(() => {
+  const shops = getArr(admin.state.shops)
+  const users = getArr(admin.state.users)
+  const bookings = getArr(admin.state.bookings)
+  const pendingShops = shops.filter((s) => ['inactive', 'pending'].includes(String(s.status || '').trim().toLowerCase())).length
+  const unverifiedUsers = users.filter((u) => !u.is_verified && !u.is_blocked).length
+  const pendingBookings = bookings.filter((b) => String(b.status || 'pending').trim().toLowerCase() === 'pending').length
+  const unread = Number(unreadCount.value || 0)
+  return [
+    { key: 'shops', count: pendingShops, icon: 'fa-solid fa-store', tint: 'tint-orange', title: t('adminGuide.shopsTitle'), desc: t('adminGuide.shopsDesc'), action: t('adminGuide.shopsAction'), to: { path: '/admin/shops', query: { tab: 'inactive' } } },
+    { key: 'users', count: unverifiedUsers, icon: 'fa-solid fa-user-check', tint: 'tint-blue', title: t('adminGuide.usersTitle'), desc: t('adminGuide.usersDesc'), action: t('adminGuide.usersAction'), to: { path: '/admin/users', query: { status: 'unverified' } } },
+    { key: 'bookings', count: pendingBookings, icon: 'fa-regular fa-calendar', tint: 'tint-green', title: t('adminGuide.bookingsTitle'), desc: t('adminGuide.bookingsDesc'), action: t('adminGuide.bookingsAction'), to: { path: '/admin/bookings', query: { status: 'pending' } } },
+    { key: 'notifications', count: unread, icon: 'fa-regular fa-bell', tint: 'tint-purple', title: t('adminGuide.notificationsTitle'), desc: t('adminGuide.notificationsDesc'), action: t('adminGuide.notificationsAction'), to: { path: '/admin/notifications' } }
+  ]
+})
+const attentionOpen = computed(() => attentionItems.value.filter((item) => item.count > 0))
+const openAttention = (item) => router.push(item.to)
+
 const openStat = (c) => c.to && router.push(c.to)
 const retryLoad = () => admin.load({ force: true }).then(triggerAnimation).catch(() => {})
 const openShops = () => router.push('/admin/shops')
@@ -319,6 +340,36 @@ watch(
       <span>{{ t('adminPanel.common.loadFailed', { error: admin.loadError }) }}</span>
       <button type="button" class="btn btn-ghost" :disabled="admin.isLoading" @click="retryLoad">{{ t('adminPanel.common.retry') }}</button>
     </div>
+
+    <section class="card attention-card" aria-labelledby="attention-title">
+      <div class="card-head">
+        <div>
+          <h2 id="attention-title" class="card-title">{{ t('adminGuide.title') }}</h2>
+          <p class="card-subtitle">{{ t('adminGuide.subtitle') }}</p>
+        </div>
+      </div>
+      <div v-if="admin.isLoading && !admin.hasLoaded" class="admin-state-loading">{{ t('adminPanel.common.loading') }}</div>
+      <div v-else-if="attentionOpen.length === 0" class="attention-clear" role="status">
+        <span class="attention-clear-icon" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
+        <div>
+          <strong>{{ t('adminGuide.allClearTitle') }}</strong>
+          <span>{{ t('adminGuide.allClearDesc') }}</span>
+        </div>
+      </div>
+      <div v-else class="attention-grid">
+        <article v-for="item in attentionOpen" :key="item.key" class="attention-item">
+          <div class="attention-top">
+            <span class="stat-icon" :class="item.tint" aria-hidden="true"><i :class="item.icon"></i></span>
+            <span class="attention-count">{{ admin.formatted.fmtNumber(item.count) }}</span>
+          </div>
+          <h3 class="attention-title">{{ item.title }}</h3>
+          <p class="attention-desc">{{ item.desc }}</p>
+          <button type="button" class="btn btn-primary attention-btn" @click="openAttention(item)">
+            {{ item.action }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+          </button>
+        </article>
+      </div>
+    </section>
 
     <div class="stat-grid">
       <article v-for="card in stats" :key="card.key" class="stat-card" role="button" tabindex="0" @click="openStat(card)" @keydown.enter="openStat(card)">

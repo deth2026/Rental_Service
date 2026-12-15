@@ -1,15 +1,18 @@
 <script setup>
-import { useRouter } from "vue-router";
-import { onMounted } from "vue";
-import { useI18n } from "vue-i18n";
-import "../css/chooserole.css";
+import { useRoute, useRouter } from "vue-router";
+import { onMounted, ref } from "vue";
+import AuthShell from "./auth/AuthShell.vue";
+import RolePicker from "./auth/RolePicker.vue";
 
 const router = useRouter();
-const { t } = useI18n();
+const route = useRoute();
 
-const selectRole = (role) => {
-  localStorage.setItem("selectedRole", role);
-  router.push(`/register?role=${role}`);
+// Links such as /chooserole?role=shop_owner preselect the matching card.
+const selectedRole = ref(route.query.role === "shop_owner" ? "shop_owner" : "customer");
+
+const continueToRegister = () => {
+  localStorage.setItem("selectedRole", selectedRole.value);
+  router.push(`/register?role=${selectedRole.value}`);
 };
 
 onMounted(async () => {
@@ -39,40 +42,30 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main class="role-page">
-    <section class="role-box">
-      <h1>{{ t('chooseRole') }}</h1>
-      <p class="role-subtitle">{{ t('selectRole') }}</p>
-
-      <div class="roles">
-        <!-- Customer -->
-        <button type="button" class="role-card" @click="selectRole('customer')">
-          <span class="role-icon role-icon--customer" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-              <path d="M15 19.128a9.38 9.38 0 0 0 2.625.372 9.337 9.337 0 0 0 4.121-.952 4.125 4.125 0 0 0-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 0 1 8.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0 1 11.964-3.07M12 6.375a3.375 3.375 0 1 1-6.75 0 3.375 3.375 0 0 1 6.75 0Zm8.25 2.25a2.625 2.625 0 1 1-5.25 0 2.625 2.625 0 0 1 5.25 0Z" />
-            </svg>
-          </span>
-          <span class="role-card-title">{{ t('customer') }}</span>
-          <span class="role-card-desc">{{ t('appTagline') }} — {{ t('appDescription') }}</span>
-        </button>
-
-        <!-- Shop Owner -->
-        <button type="button" class="role-card" @click="selectRole('shop_owner')">
-          <span class="role-icon role-icon--owner" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-              <path d="M13.5 21v-7.5a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 .75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349M3.75 21V9.349m0 0a3.001 3.001 0 0 0 3.75-.615A2.993 2.993 0 0 0 9.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 0 0 2.25 1.016c.896 0 1.7-.393 2.25-1.015a3.001 3.001 0 0 0 3.75.614m-16.5 0a3.004 3.004 0 0 1-.621-4.72l1.189-1.19A1.5 1.5 0 0 1 5.378 3h13.243a1.5 1.5 0 0 1 1.06.44l1.19 1.189a3 3 0 0 1-.621 4.72M6.75 18h3.75a.75.75 0 0 0 .75-.75V13.5a.75.75 0 0 0-.75-.75H6.75a.75.75 0 0 0-.75.75v3.75c0 .414.336.75.75.75Z" />
-            </svg>
-          </span>
-          <span class="role-card-title">{{ t('shopOwner') }}</span>
-          <span class="role-card-desc">{{ t('registerYourShop') }} — {{ t('ctaDesc') }}</span>
-        </button>
-
+  <AuthShell>
+    <div class="auth-progress">
+      <p class="auth-progress__label">{{ $t('authStepOf', { current: 1, total: 2 }) }}</p>
+      <div class="auth-progress__bar" aria-hidden="true">
+        <span class="is-done"></span>
+        <span></span>
       </div>
+    </div>
 
-      <p class="role-hint">{{ t('haveAccount') }} <RouterLink to="/login" style="color: var(--color-primary); font-weight: 600;">{{ t('loginLink') }}</RouterLink></p>
-      <RouterLink class="back-home" to="/">
-        <i class="fa-solid fa-arrow-left"></i> {{ t('back') }}
-      </RouterLink>
-    </section>
-  </main>
+    <header class="auth-head">
+      <h1 class="auth-title">{{ $t('authWhoAreYou') }}</h1>
+      <p class="auth-subtitle">{{ $t('authWhoAreYouDesc') }}</p>
+    </header>
+
+    <RolePicker v-model="selectedRole" name="chooserole-role" />
+
+    <button type="button" class="auth-btn auth-btn--primary auth-btn--block" @click="continueToRegister">
+      <span>{{ $t('authContinue') }}</span>
+      <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+    </button>
+
+    <p class="auth-switch">
+      {{ $t('haveAccount') }}
+      <RouterLink to="/login" class="auth-link">{{ $t('authSignInAction') }}</RouterLink>
+    </p>
+  </AuthShell>
 </template>
