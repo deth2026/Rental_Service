@@ -8,6 +8,11 @@
       </div>
     </div>
 
+    <div v-if="finishingBooking" class="auth-alert auth-alert--info">
+      <i class="fa-solid fa-calendar-check" aria-hidden="true"></i>
+      <span>{{ $t('authFinishBooking') }}</span>
+    </div>
+
     <!-- STEP 1: account type -->
     <template v-if="step === 1">
       <header class="auth-head">
@@ -225,6 +230,17 @@ const successMessage = ref("");
 const showPassword = ref(false);
 const showConfirmPassword = ref(false);
 
+// Return to where the visitor was (e.g. the booking they started); internal paths only.
+const safeRedirect = () => {
+  const raw = Array.isArray(route.query.redirect) ? route.query.redirect[0] : route.query.redirect;
+  const value = typeof raw === "string" ? raw : "";
+  if (!value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return "";
+  if (value.startsWith("/login") || value.startsWith("/register")) return "";
+  return value;
+};
+
+const finishingBooking = computed(() => safeRedirect().startsWith("/booking"));
+
 // Only customers and shop owners can sign up; anything else falls back to customer.
 const requestedRole = String(route.query.role || "");
 const hasRoleFromLink = requestedRole === "customer" || requestedRole === "shop_owner";
@@ -383,7 +399,7 @@ const handleRegister = async () => {
         } else if (userRole === 'shop_owner') {
           router.push('/dashboard');
         } else {
-          router.push('/view_shop');
+          router.push(safeRedirect() || '/view_shop');
         }
       }, 1200);
     } else if (data.errors) {

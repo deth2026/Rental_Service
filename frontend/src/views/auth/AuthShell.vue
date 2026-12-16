@@ -2,18 +2,14 @@
   <div class="auth-shell">
     <!-- Brand panel: full height on desktop, compact header on mobile -->
     <aside class="auth-brand">
-      <svg
-        class="auth-brand__pattern"
-        viewBox="0 0 600 800"
-        preserveAspectRatio="xMidYMax slice"
+      <!-- Real photo (Unsplash, free licence) behind a blue tint -->
+      <img
+        class="auth-brand__photo"
+        src="https://images.unsplash.com/photo-1771171441738-8601b994a89e?auto=format&fit=crop&w=1400&q=75"
+        alt=""
         aria-hidden="true"
-        focusable="false"
-      >
-        <path class="auth-road" d="M-40 760 C 140 620, 300 640, 420 520 S 600 300, 680 260" />
-        <path class="auth-road__line" d="M-40 760 C 140 620, 300 640, 420 520 S 600 300, 680 260" />
-        <path class="auth-road auth-road--thin" d="M-60 520 C 80 470, 180 380, 300 360 S 520 300, 660 120" />
-        <path class="auth-road__line auth-road__line--thin" d="M-60 520 C 80 470, 180 380, 300 360 S 520 300, 660 120" />
-      </svg>
+      />
+      <span class="auth-brand__tint" aria-hidden="true"></span>
 
       <div class="auth-brand__inner">
         <RouterLink to="/" class="auth-logo" :aria-label="$t('appName')">

@@ -47,6 +47,24 @@
   color: #fff;
 }
 
+.auth-brand__photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.auth-brand__tint {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(15, 23, 42, 0.15) 0%, rgba(15, 23, 42, 0.55) 100%),
+    linear-gradient(160deg, rgba(29, 78, 216, 0.88) 0%, rgba(37, 99, 235, 0.55) 60%, rgba(15, 23, 42, 0.35) 100%);
+  pointer-events: none;
+}
+
 .auth-brand__pattern {
   position: absolute;
   inset: 0;
@@ -343,6 +361,12 @@
   background: #fef2f2;
   border: 1px solid #fecaca;
   color: #b91c1c;
+}
+
+.auth-alert--info {
+  color: #1e3a8a;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
 }
 
 .auth-alert--success {

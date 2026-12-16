@@ -478,7 +478,7 @@ const formatFullDate = (timestamp) => {
   align-items: center;
   justify-content: center;
   padding: 1.5rem;
-  z-index: 70;
+  z-index: 1000;
 }
 
 .notification-detail-dialog__panel {

@@ -475,6 +475,7 @@ class BookingController extends Controller
                       'payment_method' => $booking->payment?->payment_method
                           ?? $booking->payment_method
                           ?? 'N/A',
+                    'transaction_id' => $booking->payment?->transaction_id,
                     'image' => $vehicleImage,
                     'total_days' => $booking->total_days,
                     'daily_rate' => $booking->daily_rate,
@@ -523,6 +524,17 @@ class BookingController extends Controller
 
         // The shop always comes from the vehicle, never from the client.
         $vehicle = Vehicle::find($validated['vehicle_id']);
+
+        // Hidden shops and vehicles in maintenance cannot be booked (even through a direct link).
+        if (!$this->isAdmin($request->user()) && $vehicle) {
+            $vehicle->loadMissing('shop');
+            if ($vehicle->shop && strtolower((string) $vehicle->shop->status) !== 'active') {
+                return response()->json(['message' => 'This shop is not taking bookings right now.'], 422);
+            }
+            if (strtolower((string) $vehicle->status) === 'maintenance') {
+                return response()->json(['message' => 'This vehicle is under maintenance and cannot be booked.'], 422);
+            }
+        }
         if ($vehicle?->shop_id) {
             $validated['shop_id'] = $vehicle->shop_id;
         }

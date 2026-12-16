@@ -18,6 +18,25 @@
         </div>
       </div>
 
+      <!-- Where the customer is in the booking -->
+      <ol class="checkout-steps" :aria-label="$t('checkout')">
+        <li class="is-done">
+          <span class="checkout-steps__dot"><i class="fa-solid fa-check" aria-hidden="true"></i></span>
+          <span>{{ $t('checkoutStepVehicle') }}</span>
+        </li>
+        <li :class="confirmed ? 'is-done' : 'is-current'" :aria-current="confirmed ? undefined : 'step'">
+          <span class="checkout-steps__dot">
+            <i v-if="confirmed" class="fa-solid fa-check" aria-hidden="true"></i>
+            <template v-else>2</template>
+          </span>
+          <span>{{ $t('checkoutStepPay') }}</span>
+        </li>
+        <li :class="{ 'is-current': confirmed }">
+          <span class="checkout-steps__dot">3</span>
+          <span>{{ $t('checkoutStepDone') }}</span>
+        </li>
+      </ol>
+
       <p v-if="isLoading" class="page-subtitle">{{ $t('loadingVehicleDetails') }}</p>
 
       <div v-else-if="loadingError" class="checkout-state card">
@@ -839,6 +858,82 @@ watch(() => [rental.value.startDate, rental.value.endDate], () => {
 </script>
 
 <style scoped>
+.checkout-steps {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 18px;
+  padding: 0;
+  list-style: none;
+  counter-reset: none;
+}
+
+.checkout-steps li {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.checkout-steps li:not(:last-child)::after {
+  content: '';
+  flex: 1;
+  height: 2px;
+  min-width: 12px;
+  border-radius: 2px;
+  background: #e2e8f0;
+}
+
+.checkout-steps li.is-done:not(:last-child)::after {
+  background: #2563eb;
+}
+
+.checkout-steps__dot {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: #94a3b8;
+  border: 2px solid #e2e8f0;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.checkout-steps li.is-done,
+.checkout-steps li.is-current {
+  color: #0f172a;
+}
+
+.checkout-steps li.is-done .checkout-steps__dot {
+  color: #fff;
+  border-color: #2563eb;
+  background: #2563eb;
+}
+
+.checkout-steps li.is-current .checkout-steps__dot {
+  color: #2563eb;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 4px #dbeafe;
+}
+
+@media (max-width: 480px) {
+  .checkout-steps li > span:last-child {
+    display: none;
+  }
+
+  .checkout-steps li.is-current > span:last-child {
+    display: inline;
+    white-space: nowrap;
+  }
+}
+
 .checkout-state {
   display: flex;
   flex-direction: column;

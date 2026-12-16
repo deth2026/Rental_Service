@@ -1,7 +1,7 @@
 <template>
-  <main class="home-page">
-    <!-- Top navigation -->
-    <header class="top-nav">
+  <main class="home-page" @scroll.passive="onScroll">
+    <!-- Top navigation: sits on the photo, turns solid once you scroll -->
+    <header class="top-nav" :class="{ 'is-solid': navSolid }">
       <RouterLink to="/" class="brand-container" :aria-label="$t('appName')">
         <img src="/Images/logo-removebg.png" alt="" class="brand-logo-img" />
         <span class="brand-text">
@@ -11,18 +11,25 @@
       </RouterLink>
 
       <nav class="nav-auth" :aria-label="$t('homeMainNav')">
+        <RouterLink class="nav-link-plain" to="/view_shop">{{ $t('homeFindVehicles') }}</RouterLink>
         <LanguageSwitcher />
         <RouterLink class="link-login" to="/login">{{ $t('signIn') }}</RouterLink>
         <RouterLink class="btn-signup" to="/chooserole">{{ $t('signUp') }}</RouterLink>
       </nav>
     </header>
 
-    <!-- Hero -->
+    <!-- Hero: real photo of Angkor Wat -->
     <section class="hero" aria-labelledby="home-hero-title">
-      <div class="hero-shape" aria-hidden="true"></div>
+      <img class="hero-photo" :src="IMAGES.hero" alt="" fetchpriority="high" />
+      <div class="hero-overlay" aria-hidden="true"></div>
+
       <div class="hero-inner">
-        <h1 id="home-hero-title">{{ $t('homeHeroTitle') }}</h1>
-        <p class="hero-subtitle">{{ $t('homeHeroSub') }}</p>
+        <span class="hero-eyebrow">
+          <i class="fa-solid fa-location-dot" aria-hidden="true"></i>
+          {{ $t('homeHeroEyebrow') }}
+        </span>
+        <h1 id="home-hero-title">{{ $t('homeHeroTitleShort') }}</h1>
+        <p class="hero-subtitle">{{ $t('homeHeroSubShort') }}</p>
 
         <form class="hero-search" role="search" @submit.prevent="findVehicles">
           <label class="hero-search-field" for="home-province">
@@ -38,33 +45,44 @@
           </label>
           <button type="submit" class="hero-search-btn">
             <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
-            {{ $t('homeFindVehicles') }}
+            <span>{{ $t('homeFindVehicles') }}</span>
           </button>
         </form>
 
-        <div class="hero-secondary">
-          <RouterLink class="hero-owner-link" :to="ownerRegisterPath">
-            <i class="fa-solid fa-store" aria-hidden="true"></i>
-            {{ $t('homeListShopBtn') }}
-          </RouterLink>
+        <div class="hero-quick">
+          <span class="hero-quick-label">{{ $t('homePopularPlaces') }}</span>
+          <button
+            v-for="place in quickPlaces"
+            :key="place"
+            type="button"
+            class="hero-chip"
+            @click="goToProvince(place)"
+          >{{ place }}</button>
         </div>
 
-        <ul class="trust-row">
-          <li><i class="fa-solid fa-shield-halved" aria-hidden="true"></i>{{ $t('homeTrustVerified') }}</li>
-          <li><i class="fa-solid fa-qrcode" aria-hidden="true"></i>{{ $t('homeTrustPay') }}</li>
-          <li><i class="fa-solid fa-tag" aria-hidden="true"></i>{{ $t('homeTrustPrices') }}</li>
-        </ul>
-
-        <ul v-if="heroStats.length" class="hero-stats" :aria-label="$t('homeStatsLabel')">
-          <li v-for="stat in heroStats" :key="stat.key">
-            <i :class="stat.icon" aria-hidden="true"></i>
-            {{ stat.label }}
-          </li>
-        </ul>
+        <p class="hero-note">
+          <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
+          {{ $t('homeBrowseFree') }}
+        </p>
       </div>
     </section>
 
-    <!-- Categories -->
+    <!-- Trust + live numbers, floating over the bottom of the hero -->
+    <section class="trust-bar" :aria-label="$t('homeStatsLabel')">
+      <ul class="trust-list">
+        <li><span class="trust-icon"><i class="fa-solid fa-shield-halved" aria-hidden="true"></i></span>{{ $t('homeTrustVerified') }}</li>
+        <li><span class="trust-icon"><i class="fa-solid fa-qrcode" aria-hidden="true"></i></span>{{ $t('homeTrustPay') }}</li>
+        <li><span class="trust-icon"><i class="fa-solid fa-tag" aria-hidden="true"></i></span>{{ $t('homeTrustPrices') }}</li>
+      </ul>
+      <ul v-if="heroStats.length" class="stat-list">
+        <li v-for="stat in heroStats" :key="stat.key">
+          <strong>{{ stat.count }}</strong>
+          <span>{{ stat.word }}</span>
+        </li>
+      </ul>
+    </section>
+
+    <!-- Categories with real photos -->
     <section class="section" aria-labelledby="home-categories-title">
       <div class="section-head">
         <h2 id="home-categories-title">{{ $t('homeCategoriesTitle') }}</h2>
@@ -78,74 +96,171 @@
           to="/view_shop"
           class="category-card"
         >
-          <span class="category-icon" aria-hidden="true"><i :class="item.icon"></i></span>
+          <img :src="item.image" alt="" loading="lazy" />
+          <span class="category-shade" aria-hidden="true"></span>
           <span class="category-text">
+            <span class="category-icon" aria-hidden="true"><i :class="item.icon"></i></span>
             <span class="category-name">{{ item.title }}</span>
             <span class="category-count">{{ isLoading ? '…' : item.availability }}</span>
           </span>
-          <i class="fa-solid fa-arrow-right category-arrow" aria-hidden="true"></i>
+          <span class="category-cta">
+            {{ $t('homeCategoryCta') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+          </span>
         </RouterLink>
       </div>
     </section>
 
-    <!-- Shops -->
-    <section class="section" aria-labelledby="home-shops-title">
-      <div class="section-head section-head--row">
-        <div>
-          <h2 id="home-shops-title">{{ $t('homeShopsTitle') }}</h2>
-          <p>{{ $t('homeShopsSub') }}</p>
+    <!-- How it works: one tab for renters, one for shop owners -->
+    <section class="steps-section" aria-labelledby="home-steps-title">
+      <div class="steps-inner">
+        <div class="section-head section-head--center">
+          <h2 id="home-steps-title">{{ $t('homeStepsTitle') }}</h2>
+          <p>{{ stepsTab === 'rent' ? $t('homeStepsSub') : $t('homeOwnerStepsSub') }}</p>
         </div>
-        <RouterLink v-if="featuredShops.length" to="/view_shop" class="section-link">
-          {{ $t('homeSeeAllShops') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
-        </RouterLink>
+
+        <div class="steps-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="stepsTab === 'rent'"
+            :class="{ active: stepsTab === 'rent' }"
+            @click="stepsTab = 'rent'"
+          >
+            <i class="fa-solid fa-motorcycle" aria-hidden="true"></i> {{ $t('homeStepsTabRent') }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="stepsTab === 'own'"
+            :class="{ active: stepsTab === 'own' }"
+            @click="stepsTab = 'own'"
+          >
+            <i class="fa-solid fa-store" aria-hidden="true"></i> {{ $t('homeStepsTabOwn') }}
+          </button>
+        </div>
+
+        <ol class="steps">
+          <li v-for="(step, idx) in activeSteps" :key="step.title" class="step">
+            <span class="step-num" aria-hidden="true">{{ idx + 1 }}</span>
+            <span class="step-icon" aria-hidden="true"><i :class="step.icon"></i></span>
+            <span class="visually-hidden">{{ $t('homeStepLabel', { n: idx + 1 }) }}</span>
+            <h3>{{ step.title }}</h3>
+            <p>{{ step.description }}</p>
+          </li>
+        </ol>
+
+        <div class="steps-action">
+          <RouterLink v-if="stepsTab === 'rent'" to="/view_shop" class="btn-primary">
+            {{ $t('homeStartBrowsing') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+          </RouterLink>
+          <RouterLink v-else :to="ownerRegisterPath" class="btn-primary">
+            {{ $t('homeOwnerBtn') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+          </RouterLink>
+        </div>
+      </div>
+    </section>
+
+    <!-- Destinations -->
+    <section class="section" aria-labelledby="home-destinations-title">
+      <div class="section-head">
+        <h2 id="home-destinations-title">{{ $t('homeDestinationsTitle') }}</h2>
+        <p>{{ $t('homeDestinationsSub') }}</p>
       </div>
 
-      <div v-if="isLoading" class="state-box" aria-live="polite">{{ $t('findingBranches') }}</div>
-      <div v-else-if="error" class="state-box" role="alert">
-        {{ error }}
-        <button type="button" class="link-retry" @click="fetchData">{{ $t('retry') }}</button>
-      </div>
-      <div v-else-if="featuredShops.length === 0" class="state-box state-box--empty">
-        <span class="state-icon" aria-hidden="true"><i class="fa-solid fa-store"></i></span>
-        <h3>{{ $t('homeNoShopsTitle') }}</h3>
-        <p>{{ $t('homeNoShopsDesc') }}</p>
-        <RouterLink :to="ownerRegisterPath" class="btn-outline">{{ $t('homeListShopBtn') }}</RouterLink>
-      </div>
-
-      <div v-else class="shops-grid">
-        <RouterLink
-          v-for="shop in featuredShops"
-          :key="shop.id"
-          :to="`/shop/${shop.id}/vehicles`"
-          class="shop-card"
+      <div class="destination-grid">
+        <button
+          v-for="(place, idx) in destinations"
+          :key="place.name"
+          type="button"
+          class="destination-card"
+          :class="{ 'destination-card--wide': idx === 0 }"
+          @click="goToProvince(place.name)"
         >
-          <div class="shop-card-image">
-            <span class="shop-initial" aria-hidden="true">{{ shopInitial(shop) }}</span>
-            <img
-              v-if="getShopImage(shop)"
-              :src="getShopImage(shop)"
-              alt=""
-              loading="lazy"
-              @error="$event.target.style.display='none'"
-            />
+          <img :src="place.image" alt="" loading="lazy" />
+          <span class="destination-shade" aria-hidden="true"></span>
+          <span class="destination-text">
+            <span class="destination-name">{{ place.name }}</span>
+            <span class="destination-meta">
+              {{ place.shops > 0 ? $t('shopCountLabel', place.shops) : $t('homeExploreProvince') }}
+              <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+            </span>
+          </span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Shops -->
+    <section class="section section--tint" aria-labelledby="home-shops-title">
+      <div class="section-inner">
+        <div class="section-head section-head--row">
+          <div>
+            <h2 id="home-shops-title">{{ $t('homeShopsTitle') }}</h2>
+            <p>{{ $t('homeShopsSub') }}</p>
           </div>
-          <div class="shop-card-body">
-            <h3>{{ shop.name }}</h3>
-            <p v-if="shop.address || shop.city?.name" class="shop-address">
-              <i class="fa-solid fa-location-dot" aria-hidden="true"></i>
-              <span>{{ shop.address || shop.city?.name }}</span>
-            </p>
-            <div class="shop-card-footer">
-              <span v-if="shopRating(shop)" class="shop-rating">
-                <i class="fa-solid fa-star" aria-hidden="true"></i> {{ shopRating(shop) }}
-                <small v-if="shop.total_reviews">({{ shop.total_reviews }})</small>
-              </span>
-              <span class="shop-link">
-                {{ $t('viewVehicles') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
-              </span>
-            </div>
+        </div>
+
+        <div v-if="isLoading" class="shop-list" aria-live="polite" :aria-label="$t('findingBranches')">
+          <div v-for="n in 4" :key="n" class="shop-row shop-row--skeleton" aria-hidden="true">
+            <span class="shop-avatar"></span>
+            <span class="shop-row-lines"><span></span><span></span></span>
           </div>
-        </RouterLink>
+        </div>
+        <div v-else-if="error" class="state-box" role="alert">
+          {{ error }}
+          <button type="button" class="link-retry" @click="fetchData">{{ $t('retry') }}</button>
+        </div>
+        <div v-else-if="featuredShops.length === 0" class="state-box state-box--empty">
+          <span class="state-icon" aria-hidden="true"><i class="fa-solid fa-store"></i></span>
+          <h3>{{ $t('homeNoShopsTitle') }}</h3>
+          <p>{{ $t('homeNoShopsDesc') }}</p>
+          <RouterLink :to="ownerRegisterPath" class="btn-outline">{{ $t('homeListShopBtn') }}</RouterLink>
+        </div>
+
+        <template v-else>
+          <div class="shop-list">
+            <RouterLink
+              v-for="shop in featuredShops"
+              :key="shop.id"
+              :to="`/shop/${shop.id}/vehicles`"
+              class="shop-row"
+            >
+              <span class="shop-avatar" :style="{ '--avatar-hue': shopHue(shop) }" aria-hidden="true">
+                <span>{{ shopInitial(shop) }}</span>
+                <img
+                  v-if="getShopImage(shop)"
+                  :src="getShopImage(shop)"
+                  alt=""
+                  loading="lazy"
+                  @error="$event.target.style.display='none'"
+                />
+              </span>
+              <span class="shop-row-body">
+                <span class="shop-row-name">{{ shop.name }}</span>
+                <span v-if="shop.city?.name || shop.address" class="shop-row-place">
+                  <i class="fa-solid fa-location-dot" aria-hidden="true"></i>
+                  <span>{{ shop.city?.name || shop.address }}</span>
+                </span>
+                <span class="shop-row-meta">
+                  <span v-if="shopRating(shop)" class="shop-chip shop-chip--rating">
+                    <i class="fa-solid fa-star" aria-hidden="true"></i> {{ shopRating(shop) }}
+                    <small v-if="shop.total_reviews">({{ shop.total_reviews }})</small>
+                  </span>
+                  <span v-if="shop.vehicle_count" class="shop-chip">
+                    <i class="fa-solid fa-motorcycle" aria-hidden="true"></i> {{ $t('vehicleCount', shop.vehicle_count) }}
+                  </span>
+                </span>
+              </span>
+              <span class="shop-row-go" aria-hidden="true"><i class="fa-solid fa-chevron-right"></i></span>
+            </RouterLink>
+          </div>
+
+          <div v-if="shopTotal > featuredShops.length" class="shop-more">
+            <RouterLink to="/view_shop" class="btn-outline">
+              {{ $t('homeSeeAllShopsCount', { count: shopTotal }) }}
+              <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+            </RouterLink>
+          </div>
+        </template>
       </div>
     </section>
 
@@ -163,54 +278,39 @@
           :to="`/vehicles/${vehicle.id}`"
           class="ride-card"
         >
-          <img :src="getVehicleImage(vehicle) || PLACEHOLDER_IMAGE" :alt="vehicleName(vehicle)" loading="lazy" @error="onImageError" />
+          <div class="ride-image">
+            <img :src="getVehicleImage(vehicle) || PLACEHOLDER_IMAGE" :alt="vehicleName(vehicle)" loading="lazy" @error="onImageError" />
+            <span class="ride-price">${{ vehicle.price_per_day }}<small>{{ $t('perDayShort') }}</small></span>
+          </div>
           <div class="ride-body">
             <h3>{{ vehicleName(vehicle) }}</h3>
             <p>{{ [vehicle.shop?.name || vehicle.type, vehicle.brand].filter(Boolean).join(' · ') }}</p>
-            <div class="ride-bottom">
-              <span class="price">${{ vehicle.price_per_day }} <small>{{ $t('perDayShort') }}</small></span>
-              <span v-if="Number(vehicle.rating) > 0" class="rating">
-                <i class="fa-solid fa-star" aria-hidden="true"></i> {{ Number(vehicle.rating).toFixed(1) }}
-              </span>
-            </div>
+            <span v-if="Number(vehicle.rating) > 0" class="rating">
+              <i class="fa-solid fa-star" aria-hidden="true"></i> {{ Number(vehicle.rating).toFixed(1) }}
+            </span>
           </div>
         </RouterLink>
       </div>
     </section>
 
-    <!-- How it works -->
-    <section class="steps-section" aria-labelledby="home-steps-title">
-      <div class="steps-inner">
-        <div class="section-head">
-          <h2 id="home-steps-title">{{ $t('homeStepsTitle') }}</h2>
-          <p>{{ $t('homeStepsSub') }}</p>
-        </div>
-
-        <ol class="steps">
-          <li v-for="(step, idx) in steps" :key="step.title" class="step">
-            <span class="step-icon" aria-hidden="true">
-              <i :class="step.icon"></i>
-              <span class="step-num">{{ idx + 1 }}</span>
-            </span>
-            <span class="visually-hidden">{{ $t('homeStepLabel', { n: idx + 1 }) }}</span>
-            <h3>{{ step.title }}</h3>
-            <p>{{ step.description }}</p>
-          </li>
-        </ol>
-      </div>
-    </section>
-
-    <!-- Shop owner CTA -->
+    <!-- Shop owner banner (real street photo) -->
     <section class="owner-cta" aria-labelledby="home-owner-title">
+      <img class="owner-cta-photo" :src="IMAGES.owner" alt="" loading="lazy" />
+      <div class="owner-cta-overlay" aria-hidden="true"></div>
       <div class="owner-cta-inner">
-        <span class="owner-cta-icon" aria-hidden="true"><i class="fa-solid fa-store"></i></span>
         <div class="owner-cta-text">
+          <span class="owner-cta-eyebrow"><i class="fa-solid fa-store" aria-hidden="true"></i> {{ $t('homeFooterOwners') }}</span>
           <h2 id="home-owner-title">{{ $t('homeOwnerTitle') }}</h2>
           <p>{{ $t('homeOwnerDesc') }}</p>
+          <ul class="owner-points">
+            <li><i class="fa-solid fa-check" aria-hidden="true"></i>{{ $t('homeOwnerPoint1') }}</li>
+            <li><i class="fa-solid fa-check" aria-hidden="true"></i>{{ $t('homeOwnerPoint2') }}</li>
+            <li><i class="fa-solid fa-check" aria-hidden="true"></i>{{ $t('homeOwnerPoint3') }}</li>
+          </ul>
+          <RouterLink :to="ownerRegisterPath" class="owner-cta-btn">
+            {{ $t('homeOwnerBtn') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+          </RouterLink>
         </div>
-        <RouterLink :to="ownerRegisterPath" class="owner-cta-btn">
-          {{ $t('homeOwnerBtn') }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
-        </RouterLink>
       </div>
     </section>
 
@@ -249,6 +349,7 @@
 
       <div class="footer-bottom">
         <span>{{ $t('footerCopyright') }}</span>
+        <span class="footer-credit">Photos: Pexels &amp; Unsplash</span>
       </div>
     </footer>
   </main>
@@ -256,7 +357,7 @@
 
 <script setup>
 import { API_ORIGIN } from '@/services/apiBase'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api, { vehicleApi, cityApi } from '@/services/api'
@@ -276,6 +377,35 @@ const CAMBODIA_PROVINCES = [
   'Pursat', 'Ratanakiri', 'Siem Reap', 'Stung Treng', 'Svay Rieng', 'Takeo', 'Tboung Khmum'
 ]
 const searchProvince = ref('')
+
+// Real photographs (Pexels / Unsplash free licences), served from their CDNs
+// like the province banners on the customer page.
+const pexels = (id, w = 1600) => `https://images.pexels.com/photos/${id}/pexels-photo-${id}.jpeg?auto=compress&cs=tinysrgb&w=${w}`
+const unsplash = (id, w = 900) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${w}&q=75`
+const IMAGES = {
+  hero: pexels(11844578, 2000), // Angkor Wat, Siem Reap
+  owner: unsplash('photo-1720655258726-b9c639999298', 1800), // street full of motorbikes
+  motorbike: unsplash('photo-1795309468691-b1a50d962405'),
+  car: unsplash('photo-1552519507-da3b142c6e3d'),
+  bicycle: unsplash('photo-1523740856324-f2ce89135981'),
+}
+const DESTINATIONS = [
+  { name: 'Siem Reap', image: pexels(11844578, 1200) },
+  { name: 'Phnom Penh', image: pexels(33871002, 900) },
+  { name: 'Preah Sihanouk', image: pexels(1379944, 900) },
+  { name: 'Kampot', image: pexels(19525920, 900) },
+  { name: 'Battambang', image: pexels(33529396, 900) },
+]
+const quickPlaces = ['Phnom Penh', 'Siem Reap', 'Kampot', 'Preah Sihanouk']
+const stepsTab = ref('rent')
+
+// The bar sits on top of the hero photo until the visitor scrolls.
+const navSolid = ref(false)
+// The page may scroll inside <main> (app shell) or on the window, so check both.
+const onScroll = (event) => {
+  const inner = event?.target instanceof Element ? event.target.scrollTop : 0
+  navSolid.value = Math.max(inner, window.scrollY || 0) > 40
+}
 
 const PLACEHOLDER_IMAGE =
   'data:image/svg+xml;utf8,' +
@@ -376,15 +506,21 @@ const fetchData = async () => {
 
 onMounted(() => {
   fetchData()
+  onScroll()
+  window.addEventListener('scroll', onScroll, { passive: true })
 })
+onBeforeUnmount(() => window.removeEventListener('scroll', onScroll))
+
+// "12 vehicles" / "យានយន្ត 12" -> just the word, so the number can be styled on its own.
+const wordOnly = (text) => String(text).replace(/\s*\d+\s*/g, ' ').trim()
 
 // Hero stats — only real, non-zero numbers are shown.
 const heroStats = computed(() => {
   if (isLoading.value || error.value) return []
   return [
-    { key: 'vehicles', count: vehicleTotal.value, icon: 'fa-solid fa-motorcycle', label: t('vehicleCount', vehicleTotal.value) },
-    { key: 'shops', count: shopTotal.value, icon: 'fa-solid fa-store', label: t('shopCountLabel', shopTotal.value) },
-    { key: 'provinces', count: cities.value.length, icon: 'fa-solid fa-map-location-dot', label: t('provinceCountLabel', cities.value.length) }
+    { key: 'vehicles', count: vehicleTotal.value, word: wordOnly(t('vehicleCount', vehicleTotal.value)) },
+    { key: 'shops', count: shopTotal.value, word: wordOnly(t('shopCountLabel', shopTotal.value)) },
+    { key: 'provinces', count: cities.value.length, word: wordOnly(t('provinceCountLabel', cities.value.length)) }
   ].filter((stat) => stat.count > 0)
 })
 
@@ -396,10 +532,22 @@ const provinceOptions = computed(() => {
   return Array.from(new Set(list)).sort((a, b) => a.localeCompare(b))
 })
 
-const findVehicles = () => {
-  const province = searchProvince.value
+const goToProvince = (province) => {
   router.push(province ? { path: '/view_shop', query: { province } } : '/view_shop')
 }
+const findVehicles = () => goToProvince(searchProvince.value)
+
+// Shops per destination, matched on the shop's province or address.
+const destinations = computed(() =>
+  DESTINATIONS.map((place) => {
+    const key = place.name.toLowerCase()
+    const shopsHere = shops.value.filter((shop) =>
+      String(shop.city?.name || '').toLowerCase() === key ||
+      String(shop.address || '').toLowerCase().includes(key)
+    ).length
+    return { ...place, shops: shopsHere }
+  })
+)
 
 const shopInitial = (shop) => String(shop?.name || '?').trim().charAt(0).toUpperCase()
 
@@ -424,9 +572,9 @@ const bicycleCount = computed(() =>
 )
 
 const categories = computed(() => [
-  { key: 'motorbike', title: t('motorbikes'), availability: t('vehicleCount', motorbikeCount.value), icon: 'fa-solid fa-motorcycle' },
-  { key: 'car', title: t('cars'), availability: t('vehicleCount', carCount.value), icon: 'fa-solid fa-car-side' },
-  { key: 'bicycle', title: t('bicycles'), availability: t('vehicleCount', bicycleCount.value), icon: 'fa-solid fa-bicycle' }
+  { key: 'motorbike', title: t('motorbikes'), availability: t('vehicleCount', motorbikeCount.value), icon: 'fa-solid fa-motorcycle', image: IMAGES.motorbike },
+  { key: 'car', title: t('cars'), availability: t('vehicleCount', carCount.value), icon: 'fa-solid fa-car-side', image: IMAGES.car },
+  { key: 'bicycle', title: t('bicycles'), availability: t('vehicleCount', bicycleCount.value), icon: 'fa-solid fa-bicycle', image: IMAGES.bicycle }
 ])
 
 const steps = computed(() => [
@@ -435,10 +583,35 @@ const steps = computed(() => [
   { icon: 'fa-solid fa-qrcode', title: t('homeStep3Title'), description: t('homeStep3Desc') }
 ])
 
-// Featured shops (limit to 6, active ones)
-const featuredShops = computed(() =>
-  shops.value.slice(0, 6)
-)
+const ownerSteps = computed(() => [
+  { icon: 'fa-solid fa-user-plus', title: t('homeOwnerStep1Title'), description: t('homeOwnerStep1Desc') },
+  { icon: 'fa-solid fa-motorcycle', title: t('homeOwnerStep2Title'), description: t('homeOwnerStep2Desc') },
+  { icon: 'fa-solid fa-bell', title: t('homeOwnerStep3Title'), description: t('homeOwnerStep3Desc') }
+])
+const activeSteps = computed(() => (stepsTab.value === 'rent' ? steps.value : ownerSteps.value))
+
+// The home page shows only a few of the best shops; the full list lives on /view_shop.
+// Shops with vehicles come first, then by rating, reviews and fleet size.
+const FEATURED_SHOP_LIMIT = 4
+const featuredShops = computed(() => {
+  const score = (shop) => [
+    Number(shop.vehicle_count || 0) > 0 ? 1 : 0,
+    Number(shop.average_rating ?? shop.rating ?? 0),
+    Number(shop.total_reviews || 0),
+    Number(shop.vehicle_count || 0)
+  ]
+  return [...shops.value]
+    .sort((a, b) => {
+      const sa = score(a), sb = score(b)
+      for (let k = 0; k < sa.length; k++) if (sb[k] !== sa[k]) return sb[k] - sa[k]
+      return 0
+    })
+    .slice(0, FEATURED_SHOP_LIMIT)
+})
+
+// A steady colour per shop for its letter avatar.
+const shopHue = (shop) =>
+  [...String(shop?.name || '')].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 360
 
 // Trending rides (limit to 8, available vehicles with images)
 const trendingRides = computed(() =>

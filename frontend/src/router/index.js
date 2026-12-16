@@ -171,7 +171,8 @@ const router = createRouter({
       path: '/view_shop',
       name: 'view_shop',
       component: UserDashboard,
-      meta: { requiresAuth: true, allowedRoles: ['customer', 'user', 'admin'] }
+      // Guests can browse; signing in is asked for only when they book.
+      meta: { requiresAuth: false, allowedRoles: ['customer', 'user', 'admin'] }
     },
     {
       path: '/booking/:id?',
@@ -214,7 +215,7 @@ const router = createRouter({
       path: '/vehicles/:id',
       name: 'vehicle-detail',
       component: VehicleDetail,
-      meta: { requiresAuth: true, allowedRoles: ['customer', 'shop_owner', 'admin'] }
+      meta: { requiresAuth: false, allowedRoles: ['customer', 'shop_owner', 'admin'] }
     },
     {
       path: '/shop/:id/vehicles',

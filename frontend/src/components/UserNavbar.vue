@@ -13,6 +13,8 @@ const customerNavItems = [
   { key: 'bookings', labelKey: 'myBookings', route: '/my-bookings' },
   { key: 'profile', labelKey: 'navProfile', route: '/user/profile' }
 ]
+// Visitors who have not signed in only see the browsing link.
+const guestNavItems = [{ key: 'home', labelKey: 'navHome', route: '/view_shop' }]
 
 const props = defineProps({
   navItems: Array,
@@ -48,7 +50,11 @@ const mobileMenuOpen = ref(false)
 
 // `navItems` / `activeLabel` props are kept for compatibility, but every customer
 // page now shows the same navigation so labels and order never drift apart.
-const resolvedNavItems = computed(() => customerNavItems)
+const isGuest = ref(!(localStorage.getItem('auth_token') || localStorage.getItem('token')))
+const resolvedNavItems = computed(() => (isGuest.value ? guestNavItems : customerNavItems))
+// Sign-in returns the visitor to the page they were on.
+const loginLink = computed(() => ({ path: '/login', query: { redirect: route.fullPath } }))
+const signupLink = computed(() => ({ path: '/register', query: { role: 'customer', redirect: route.fullPath } }))
 
 const activeNav = computed(() => {
   const path = route.path
@@ -114,7 +120,7 @@ const goBack = () => {
 }
 
 onMounted(() => {
-  loadNotifications().catch(() => {})
+  if (!isGuest.value) loadNotifications().catch(() => {})
   document.addEventListener('click', handleDocumentClick)
 })
 
@@ -163,7 +169,11 @@ onBeforeUnmount(() => {
       <div class="top-actions">
         <!-- Language Toggle -->
         <LanguageSwitcher />
-        <div ref="notificationMenuRef" class="notification-bell-wrap">
+        <template v-if="isGuest">
+          <RouterLink :to="loginLink" class="guest-link">{{ $t('signIn') }}</RouterLink>
+          <RouterLink :to="signupLink" class="guest-signup">{{ $t('signUp') }}</RouterLink>
+        </template>
+        <div v-if="!isGuest" ref="notificationMenuRef" class="notification-bell-wrap">
           <button
             type="button"
             class="btn-reset notification-bell"
@@ -181,7 +191,7 @@ onBeforeUnmount(() => {
             <NotificationMenu />
           </div>
         </div>
-        <UserProfileMenu @settings="openProfile" @logout="requestLogout" />
+        <UserProfileMenu v-if="!isGuest" @settings="openProfile" @logout="requestLogout" />
       </div>
     </div>
 
@@ -290,6 +300,35 @@ onBeforeUnmount(() => {
 
 .notification-bell-wrap {
   position: relative;
+}
+
+.guest-link {
+  padding: 8px 12px;
+  color: #1f3657;
+  font-weight: 600;
+  font-size: 0.92rem;
+  text-decoration: none;
+  border-radius: 10px;
+}
+
+.guest-link:hover {
+  background: #eaf2ff;
+  color: #2563eb;
+}
+
+.guest-signup {
+  padding: 9px 16px;
+  color: #fff;
+  font-weight: 700;
+  font-size: 0.9rem;
+  text-decoration: none;
+  border-radius: 999px;
+  background: #2563eb;
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.3);
+}
+
+.guest-signup:hover {
+  background: #1d4ed8;
 }
 
 .notification-bell {

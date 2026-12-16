@@ -134,6 +134,13 @@ const active = ref("dashboard");
 const bookingsInitialTab = ref("all");
 watch(active, (section, previous) => {
   if (previous === "bookings" && section !== "bookings") bookingsInitialTab.value = "all";
+  // Keep the address bar in step: /shop/notifications only while Notifications is open,
+  // so a refresh on another section does not jump back to Notifications.
+  if (section !== "notifications" && route.name === "shop-notifications") {
+    router.replace({ name: "dashboard" }).catch(() => {});
+  } else if (section === "notifications" && route.name === "dashboard") {
+    router.replace({ name: "shop-notifications" }).catch(() => {});
+  }
 });
 const isSidebarCollapsed = ref(false);
 const sidebarWidth = computed(() => (isSidebarCollapsed.value ? 84 : 272));

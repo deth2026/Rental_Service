@@ -6,6 +6,10 @@
     </header>
 
     <form class="auth-form" @submit.prevent="handleLogin" novalidate>
+      <div v-if="finishingBooking" class="auth-alert auth-alert--info">
+        <i class="fa-solid fa-calendar-check" aria-hidden="true"></i>
+        <span>{{ $t('authFinishBooking') }}</span>
+      </div>
       <div aria-live="assertive">
         <div v-if="generalError" class="auth-alert auth-alert--error" role="alert">
           <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
@@ -76,7 +80,7 @@
 
     <p class="auth-switch">
       {{ $t('authNewHere') }}
-      <RouterLink to="/register" class="auth-link">{{ $t('authCreateAccountLink') }}</RouterLink>
+      <RouterLink :to="registerLink" class="auth-link">{{ $t('authCreateAccountLink') }}</RouterLink>
     </p>
 
     <p class="auth-terms">{{ $t('terms') }}</p>
@@ -84,7 +88,7 @@
 </template>
 
 <script setup>
-import { reactive, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { loginUser } from "../../services/auth";
@@ -113,6 +117,14 @@ const safeRedirect = () => {
   if (value.startsWith("/login") || value.startsWith("/register")) return "";
   return value;
 };
+
+// A visitor sent here to finish a booking keeps that destination if they sign up instead.
+const registerLink = computed(() => {
+  const redirect = safeRedirect();
+  return redirect ? { path: "/register", query: { role: "customer", redirect } } : "/register";
+});
+
+const finishingBooking = computed(() => safeRedirect().startsWith("/booking"));
 
 const homeForRole = (role) => {
   if (role === "admin") return "/admin";

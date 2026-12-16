@@ -15,7 +15,8 @@ trait ShopContext
 
     protected function getShopIdsFromUser(Request $request): array
     {
-        $user = $request->user();
+        // Also used on public routes: read a bearer token there too.
+        $user = $request->user() ?? auth('sanctum')->user();
         if (!$user) {
             return [];
         }

@@ -122,8 +122,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/my-shop', [ShopController::class, 'myShop']);
     Route::apiResource('bookings', BookingController::class);
     Route::post('/bookings/{booking}/rating', [RatingController::class, 'store']);
-    Route::get('/vehicle-ratings', [RatingController::class, 'vehicleRatings']);
-    Route::get('/vehicle-ratings-summary', [RatingController::class, 'vehicleRatingsSummary']);
     Route::apiResource('damage-reports', DamageReportController::class);
     Route::apiResource('feedback', FeedbackController::class);
     Route::apiResource('histories', HistoryController::class);

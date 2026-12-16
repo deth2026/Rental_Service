@@ -419,8 +419,14 @@ const selectedProvinceShops = computed(() => {
     return { ...shop, distanceKm }
   })
 
+  // Nearest first when we know the location; otherwise shops that have vehicles,
+  // then the best rated, so the useful shops are the ones shown before "Show more".
   withDistance.sort((a, b) => {
     if (a.distanceKm !== null && b.distanceKm !== null) return a.distanceKm - b.distanceKm
+    const stocked = (Number(b.vehicleCount) > 0) - (Number(a.vehicleCount) > 0)
+    if (stocked) return stocked
+    const rated = Number(b.rating || 0) - Number(a.rating || 0)
+    if (rated) return rated
     return a.name.localeCompare(b.name)
   })
 
@@ -429,6 +435,27 @@ const selectedProvinceShops = computed(() => {
     isNearest: shop.distanceKm !== null && idx === 0,
   }))
 })
+
+// Show a handful of shops first; more on request.
+const SHOP_PAGE_SIZE = 8
+const visibleShopCount = ref(SHOP_PAGE_SIZE)
+const visibleShops = computed(() => selectedProvinceShops.value.slice(0, visibleShopCount.value))
+const remainingShops = computed(() => Math.max(0, selectedProvinceShops.value.length - visibleShopCount.value))
+const showMoreShops = () => {
+  visibleShopCount.value += SHOP_PAGE_SIZE
+}
+const showFewerShops = () => {
+  visibleShopCount.value = SHOP_PAGE_SIZE
+  document.querySelector('.shop-result-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+// A new search starts from the first page again.
+watch(selectedProvince, () => {
+  visibleShopCount.value = SHOP_PAGE_SIZE
+})
+
+// A steady colour per shop for its letter avatar.
+const shopHue = (shop) =>
+  [...String(shop?.name || '')].reduce((sum, ch) => sum + ch.charCodeAt(0), 0) % 360
 
 const findProvinceByInput = (input) => {
   const normalizedInput = normalizeProvinceName(input)
@@ -797,14 +824,6 @@ onMounted(async () => {
           </div>
         </div>
 
-        <!-- Cambodia SVG Map -->
-        <div class="map-wrapper">
-          <CambodiaMap
-            :shops="shops"
-            :selectedProvince="selectedProvince"
-            @select-province="selectProvince"
-          />
-        </div>
       </section>
 
       <!-- Shop & Vehicle Results -->
@@ -823,56 +842,75 @@ onMounted(async () => {
 
         <template v-else>
           <!-- Shop Cards Grid -->
-          <div class="shops-grid">
+          <div class="branch-list">
             <article
-              v-for="shop in selectedProvinceShops"
+              v-for="shop in visibleShops"
               :key="shop.id"
-              class="shop-card"
+              class="branch-row"
               role="button"
               tabindex="0"
               @click="openShopVehicles(shop)"
               @keydown.enter="openShopVehicles(shop)"
             >
-              <div class="shop-card-img">
+              <span class="branch-avatar" :style="{ '--avatar-hue': shopHue(shop) }" aria-hidden="true">
+                <span>{{ String(shop.name || '?').trim().charAt(0).toUpperCase() }}</span>
                 <img
                   v-if="resolveImageUrl(shop.img_url_full || shop.img_url)"
                   :src="resolveImageUrl(shop.img_url_full || shop.img_url)"
-                  :alt="shop.name"
+                  alt=""
+                  loading="lazy"
                   @error="(e) => e.target.style.display='none'"
                 />
-                <div v-else class="shop-card-placeholder">
-                  <i class="fa-solid fa-store"></i>
-                </div>
-                <div class="shop-card-badges">
-                  <span v-if="shop.distanceKm !== null && Number.isFinite(shop.distanceKm)" class="shop-distance-badge">
-                    <i class="fa-solid fa-location-dot"></i> {{ formatDistance(shop.distanceKm) }}
-                  </span>
-                  <span v-if="shop.vehicleCount > 0" class="shop-vehicle-count-badge">
-                    <i class="fa-solid fa-car"></i> {{ shop.vehicleCount }} {{ $t('vehicles') }}
-                  </span>
-                </div>
-              </div>
-              <div class="shop-card-body">
+              </span>
+              <div class="branch-body">
                 <h3>{{ shop.name }}</h3>
-                <p class="shop-address">
-                  <i class="fa-solid fa-map-pin"></i>
-                  {{ shop.address || shop.location || '' }}
+                <p v-if="shop.address || shop.location" class="branch-place">
+                  <i class="fa-solid fa-location-dot" aria-hidden="true"></i>
+                  <span>{{ shop.address || shop.location }}</span>
                 </p>
-                <div class="shop-card-footer">
-                  <span v-if="shop.rating" class="shop-rating">
+                <div class="branch-meta">
+                  <span v-if="shop.rating" class="branch-chip branch-chip--rating">
                     <i class="fa-solid fa-star" aria-hidden="true"></i> {{ shop.rating }}
                     <small v-if="shop.total_reviews">({{ shop.total_reviews }})</small>
                   </span>
-                  <span class="shop-view-vehicles">
-                    {{ $t('viewVehicles') }}
-                    <i class="fa-solid fa-chevron-right"></i>
+                  <span v-if="shop.vehicleCount > 0" class="branch-chip">
+                    <i class="fa-solid fa-motorcycle" aria-hidden="true"></i> {{ $t('vehicleCount', shop.vehicleCount) }}
+                  </span>
+                  <span v-if="shop.distanceKm !== null && Number.isFinite(shop.distanceKm)" class="branch-chip branch-chip--near">
+                    <i class="fa-solid fa-location-arrow" aria-hidden="true"></i> {{ formatDistance(shop.distanceKm) }}
                   </span>
                 </div>
               </div>
+              <span class="branch-go" aria-hidden="true"><i class="fa-solid fa-chevron-right"></i></span>
             </article>
           </div>
 
+          <div v-if="selectedProvinceShops.length > SHOP_PAGE_SIZE" class="shops-more">
+            <p class="shops-more__count">
+              {{ $t('showingShopsOf', { shown: visibleShops.length, total: selectedProvinceShops.length }) }}
+            </p>
+            <button v-if="remainingShops > 0" type="button" class="shops-more__btn" @click="showMoreShops">
+              {{ $t('showMoreShops', { count: Math.min(remainingShops, SHOP_PAGE_SIZE) }) }}
+              <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+            </button>
+            <button v-else type="button" class="shops-more__btn shops-more__btn--quiet" @click="showFewerShops">
+              {{ $t('showFewerShops') }}
+              <i class="fa-solid fa-chevron-up" aria-hidden="true"></i>
+            </button>
+          </div>
         </template>
+      </section>
+
+      <!-- Cambodia map: below the results, so shops come first -->
+      <section class="search-explorer-section map-section">
+        <!-- Cambodia SVG Map -->
+        <div class="map-wrapper">
+          <CambodiaMap
+            :shops="shops"
+            :selectedProvince="selectedProvince"
+            @select-province="selectProvince"
+          />
+        </div>
       </section>
     </main>
 
@@ -882,6 +920,207 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+/* Compact shop list (same look as the home page) */
+.branch-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  gap: 14px;
+  margin-bottom: 24px;
+}
+
+.branch-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+  cursor: pointer;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.branch-row:hover,
+.branch-row:focus-visible {
+  border-color: #bfdbfe;
+  outline: none;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.08);
+  transform: translateY(-2px);
+}
+
+.branch-avatar {
+  --avatar-hue: 215;
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  overflow: hidden;
+  font-size: 1.5rem;
+  font-weight: 800;
+  color: hsl(var(--avatar-hue) 70% 40%);
+  border-radius: 14px;
+  background: hsl(var(--avatar-hue) 85% 94%);
+}
+
+.branch-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.branch-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.branch-body h3 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 1.02rem;
+  font-weight: 800;
+  color: #0f172a;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.branch-place {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.86rem;
+  color: #64748b;
+}
+
+.branch-place i {
+  color: #2563eb;
+}
+
+.branch-place span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.branch-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.branch-meta:empty {
+  display: none;
+}
+
+.branch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #1e3a8a;
+  border-radius: 999px;
+  background: #eff6ff;
+}
+
+.branch-chip--rating {
+  color: #92400e;
+  background: #fffbeb;
+}
+
+.branch-chip--rating i {
+  color: #f59e0b;
+}
+
+.branch-chip--near {
+  color: #166534;
+  background: #f0fdf4;
+}
+
+.branch-chip small {
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+.branch-go {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  font-size: 0.8rem;
+  color: #2563eb;
+  border-radius: 50%;
+  background: #eff6ff;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.branch-row:hover .branch-go {
+  color: #fff;
+  background: #2563eb;
+}
+
+.shops-more {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 12px;
+}
+
+.shops-more__count {
+  margin: 0;
+  font-size: 0.86rem;
+  color: #64748b;
+}
+
+.shops-more__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 11px 22px;
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #fff;
+  cursor: pointer;
+  border: 0;
+  border-radius: 999px;
+  background: #2563eb;
+  box-shadow: 0 8px 18px rgba(37, 99, 235, 0.25);
+  transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+.shops-more__btn:hover {
+  background: #1d4ed8;
+  transform: translateY(-1px);
+}
+
+.shops-more__btn--quiet {
+  color: #2563eb;
+  background: #eff6ff;
+  box-shadow: none;
+}
+
+.shops-more__btn--quiet:hover {
+  color: #fff;
+}
+
+.map-section {
+  margin-top: 40px;
+}
+
 /* ── Hero Banner ── */
 .hero-banner-section {
   position: relative;

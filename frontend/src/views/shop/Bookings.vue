@@ -128,9 +128,9 @@ const fetchShopBookings = async ({ silent = false } = {}) => {
         shop_details: booking.shop || null,
         user_details: booking.user || null,
         payment_status: payment.status || payment.payment_status || booking.payment_status || 'pending',
-        payment_method: payment.method || payment.payment_method || payment.payment_type || 'N/A',
+        payment_method: payment.method || payment.payment_method || payment.payment_type || booking.payment_method || 'N/A',
         paid_at: payment.paid_at || payment.payment_date || null,
-        transaction_id: payment.transaction_id || payment.payment_id || null,
+        transaction_id: payment.transaction_id || booking.transaction_id || null,
       }
     })
   } catch (e) {
@@ -179,6 +179,48 @@ const ACTIONS = {
   reject: { status: 'cancelled', title: 'confirmRejectTitle', message: 'confirmRejectMessage', button: 'yesRejectBooking', success: 'bookingRejectedSuccess', tone: 'danger' },
   complete: { status: 'completed', title: 'completeThisBooking', message: 'confirmCompleteMessage', button: 'yesCompleteBooking', success: 'bookingCompletedSuccess', tone: 'success' },
   cancel: { status: 'cancelled', title: 'cancelBooking', message: 'confirmCancelMessage', button: 'yesCancelBooking', success: 'bookingCancelledSuccess', tone: 'danger' },
+  markPaid: { title: 'confirmMarkPaidTitle', message: 'confirmMarkPaidMessage', button: 'yesMarkPaid', success: 'markedPaidSuccess', tone: 'success' },
+}
+
+const isPaid = (booking) => String(booking?.payment_status || '').toLowerCase() === 'paid'
+
+// The shop confirms the money arrived (QR transfer or cash at pick-up).
+// POST /payments updates the booking's payment, or creates one for cash bookings.
+const markBookingPaid = async (booking) => {
+  processing.value = true
+  try {
+    const token = getStoredToken()
+    const headers = { 'Content-Type': 'application/json', Accept: 'application/json' }
+    if (token) headers.Authorization = `Bearer ${token}`
+
+    const method = booking.payment_method && booking.payment_method !== 'N/A' ? booking.payment_method : 'cash'
+    const response = await fetch(`${API_BASE}/payments`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        booking_id: booking.id,
+        transaction_id: booking.transaction_id || `PAY-${booking.id}`,
+        amount: Number(booking.total_price || 0),
+        payment_method: method,
+        payment_status: 'paid',
+        paid_at: new Date().toISOString(),
+      }),
+    })
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}))
+      return data.message || data.error || t('failedToMarkPaid')
+    }
+
+    await fetchShopBookings({ silent: true })
+    emit('changed')
+    return ''
+  } catch (e) {
+    console.error('Error marking payment as paid:', e)
+    return e.message || t('failedToMarkPaid')
+  } finally {
+    processing.value = false
+  }
 }
 const currentAction = computed(() => ACTIONS[confirmationModal.value.action] || ACTIONS.accept)
 
@@ -204,7 +246,9 @@ const confirmBookingAction = async () => {
   const config = ACTIONS[action]
   if (!booking?.id || !config) return
 
-  const errorMessage = await updateBookingStatus(booking.id, config.status)
+  const errorMessage = action === 'markPaid'
+    ? await markBookingPaid(booking)
+    : await updateBookingStatus(booking.id, config.status)
   if (!errorMessage) {
     confirmationModal.value = { visible: false, booking: null, action: '' }
     toast.success(t(config.success))
@@ -336,14 +380,14 @@ const getPaymentStatusClass = (status) => {
   return map[status?.toLowerCase()] || 'payment-pending'
 }
 
-const getPaymentStatusLabel = (status) => {
-  const labels = {
-    pending: 'Unpaid',
-    paid: 'Paid',
-    failed: 'Failed',
-    refunded: 'Refunded',
-  }
-  return labels[status?.toLowerCase()] || 'Unpaid'
+const getPaymentStatusLabel = (status, method) => {
+  const key = String(status || '').toLowerCase()
+  if (key === 'paid') return t('statusPaid')
+  if (key === 'failed') return t('statusFailed')
+  if (key === 'refunded') return t('refunded')
+  // The customer sent a QR transfer that the shop has not checked yet.
+  if (String(method || '').toLowerCase() === 'qr') return t('paymentAwaitingCheck')
+  return t('unpaid')
 }
 
 const formatDate = (dateStr) => {
@@ -430,7 +474,7 @@ const formatDays = (days) => t('daysCount', Number(days) || 0)
           <p>
             <span class="meta-label">{{ $t('payment') }}</span>
             <span :class="['payment-status', getPaymentStatusClass(booking.payment_status)]">
-              {{ getPaymentStatusLabel(booking.payment_status) }}
+              {{ getPaymentStatusLabel(booking.payment_status, booking.payment_method) }}
             </span>
           </p>
 
@@ -472,6 +516,14 @@ const formatDays = (days) => t('daysCount', Number(days) || 0)
               >
                 <i class="fa-solid fa-flag-checkered"></i>{{ $t('complete') }}</button>
               <button
+                v-if="!isPaid(booking)"
+                type="button"
+                class="action-btn btn-green"
+                @click="openBookingConfirmation(booking, 'markPaid')"
+                :disabled="processing"
+              >
+                <i class="fa-solid fa-money-bill-wave"></i>{{ $t('markAsPaid') }}</button>
+              <button
                 type="button"
                 class="action-btn btn-red"
                 @click="openBookingConfirmation(booking, 'cancel')"
@@ -486,6 +538,14 @@ const formatDays = (days) => t('daysCount', Number(days) || 0)
                 @click="openBookingDetails(booking)"
               >
                 <i class="fa-solid fa-file-lines"></i>{{ $t('view') }}</button>
+              <button
+                v-if="!isPaid(booking)"
+                type="button"
+                class="action-btn btn-green"
+                @click="openBookingConfirmation(booking, 'markPaid')"
+                :disabled="processing"
+              >
+                <i class="fa-solid fa-money-bill-wave"></i>{{ $t('markAsPaid') }}</button>
             </template>
             <template v-else-if="booking.status === 'cancelled'">
               <button
@@ -532,7 +592,7 @@ const formatDays = (days) => t('daysCount', Number(days) || 0)
             <span>{{ $t('total2') }}</span>
             {{ formatCurrency(confirmationModal.booking?.total_price || 0) }}
           </p>
-          <p v-if="confirmationModal.action !== 'accept'" class="confirm-modal-note">{{ $t('actionCannotBeUndone') }}</p>
+          <p v-if="!['accept', 'markPaid'].includes(confirmationModal.action)" class="confirm-modal-note">{{ $t('actionCannotBeUndone') }}</p>
         </div>
         <div class="confirm-modal-actions">
           <button type="button" class="confirm-cancel-btn" :disabled="processing" @click="closeBookingConfirmation">{{ $t('goBack') }}</button>
