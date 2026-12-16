@@ -40,14 +40,18 @@ class CitySeeder extends Seeder
             'Tboung Khmum',
         ];
 
+        // Only add provinces that are missing, so this is safe to run on every deploy.
+        $existing = DB::table('cities')->pluck('name')->all();
         $entries = [];
 
         foreach ($provinces as $name) {
-            $entries[] = [
-                'name'       => $name,
-            ];
+            if (!in_array($name, $existing, true)) {
+                $entries[] = ['name' => $name];
+            }
         }
 
-        DB::table('cities')->insert($entries);
+        if ($entries) {
+            DB::table('cities')->insert($entries);
+        }
     }
 }

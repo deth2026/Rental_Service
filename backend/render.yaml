@@ -23,7 +23,7 @@ services:
       - key: APP_DEBUG
         value: false
       - key: APP_URL
-        value: https://chong-choul-backend.onrender.com
+        value: https://rental-service-f77n.onrender.com
       - key: APP_KEY
         generateValue: true
       - key: LOG_CHANNEL

@@ -34,4 +34,4 @@ RUN chown -R www-data:www-data storage bootstrap/cache
 USER www-data
 
 EXPOSE 10000
-CMD ["sh", "-c", "php artisan migrate --force --no-interaction && exec php artisan serve --host=0.0.0.0 --port=$PORT"]
+CMD ["sh", "-c", "php artisan migrate --force --no-interaction && php artisan db:seed --class=ProductionSeeder --force --no-interaction && exec php artisan serve --host=0.0.0.0 --port=$PORT"]

@@ -2,7 +2,7 @@ import axios from 'axios'
 
 // Overridable via VITE_API_BASE_URL at build time.
 // In dev it falls back to the relative /api path (handled by the Vite proxy);
-// in production it points at the Render backend (e.g. https://chong-choul-backend.onrender.com/api).
+// in production it points at the Render backend (e.g. https://rental-service-f77n.onrender.com/api).
 const http = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
   headers: { 'Accept': 'application/json' },
