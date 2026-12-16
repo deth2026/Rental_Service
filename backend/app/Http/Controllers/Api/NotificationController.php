@@ -76,7 +76,13 @@ class NotificationController extends Controller
         $this->authorizeOwnership($request->user(), $notification);
         $data = $request->validate(['is_read' => 'required|boolean']);
         $notification->update($data);
-        return response()->json($notification->refresh());
+        // Same relations as index(), so the row keeps its name/avatar after being read.
+        return response()->json($notification->refresh()->load([
+            'user:id,name,email,profile_picture,img_url',
+            'related' => fn (MorphTo $relation) => $relation->morphWith([
+                Message::class => ['sender:id,name,email,profile_picture,img_url']
+            ])
+        ]));
     }
 
     public function markAllAsRead(Request $request)

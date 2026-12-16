@@ -201,8 +201,10 @@ const toPayload = () => ({
   fuel: form.value.fuel || null,
   transmission: form.value.transmission || null,
   description: form.value.description || null,
-  image_url: form.value.image_url || null,
   shop_id: form.value.shop_id || null,
+  // Only send an image when a new file was chosen; re-sending the stored
+  // absolute URL on edit would overwrite the saved path.
+  ...(imageFile.value && imagePreview.value ? { image_url: imagePreview.value } : {}),
 })
 
 const submitCreate = async () => {
@@ -267,6 +269,8 @@ const confirmDelete = async () => {
   }
 }
 
+const reload = () => admin.load({ force: true }).catch(() => {})
+
 onMounted(async () => {
   await admin.load().catch(() => {})
 })
@@ -276,33 +280,38 @@ onMounted(async () => {
   <section class="admin-page">
     <header class="page-head">
       <div>
-        <h1 class="page-title">Vehicle Management</h1>
-        <p class="page-subtitle">Manage fleet inventory across all shops.</p>
+        <h1 class="page-title">{{ $t('vehicleManagement') }}</h1>
+        <p class="page-subtitle">{{ $t('manageFleetInventoryAcrossAllShops') }}</p>
       </div>
-      <button type="button" class="btn btn-primary" style="max-width: 200px; justify-content: center;" @click="openCreate">
+      <button type="button" class="btn btn-primary btn-block" @click="openCreate">
         <i class="fa-solid fa-plus" aria-hidden="true"></i>
-        <span>Add Vehicle</span>
+        <span>{{ $t('addVehicle') }}</span>
       </button>
     </header>
 
     <section class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">Vehicles</h2>
+          <h2 class="card-title">{{ $t('vehicles') }}</h2>
           <p class="card-subtitle">{{ admin.formatted.fmtNumber(filteredVehicles.length) }} total</p>
         </div>
       </div>
 
 
+      <div v-if="admin.loadError" class="admin-state-banner" role="alert">
+        <span>{{ $t('adminPanel.common.loadFailed', { error: admin.loadError }) }}</span>
+        <button type="button" class="btn btn-ghost" :disabled="admin.isLoading" @click="reload">{{ $t('adminPanel.common.retry') }}</button>
+      </div>
+
       <div class="table-wrap">
         <table class="data-table">
           <thead>
             <tr>
-              <th>VEHICLE</th>
-              <th>SHOP</th>
-              <th class="num">PRICE/DAY</th>
-              <th>STATUS</th>
-              <th class="actions">ACTIONS</th>
+              <th>{{ $t('vehicle3') }}</th>
+              <th>{{ $t('shop2') }}</th>
+              <th class="num">{{ $t('priceDay') }}</th>
+              <th>{{ $t('status2') }}</th>
+              <th class="actions">{{ $t('actions2') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -321,10 +330,16 @@ onMounted(async () => {
               <td class="num"><strong>${{ Number(v.price || 0).toFixed(0) }}</strong></td>
               <td><span :class="statusBadgeClass(v.status)">{{ v.status }}</span></td>
               <td class="actions">
-                <button type="button" class="icon-action" title="View" @click="openView(v)"><i class="fa-regular fa-eye"></i></button>
-                <button type="button" class="icon-action" title="Edit" @click="openEdit(v)"><i class="fa-regular fa-pen-to-square"></i></button>
-                <button type="button" class="icon-action" title="Delete" @click="requestDelete(v)"><i class="fa-regular fa-trash-can"></i></button>
+                <button type="button" class="icon-action" :title="$t('view')" :aria-label="$t('view')" @click="openView(v)"><i class="fa-regular fa-eye" aria-hidden="true"></i></button>
+                <button type="button" class="icon-action" :title="$t('edit')" :aria-label="$t('edit')" @click="openEdit(v)"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></button>
+                <button type="button" class="icon-action" :title="$t('delete')" :aria-label="$t('delete')" @click="requestDelete(v)"><i class="fa-regular fa-trash-can" aria-hidden="true"></i></button>
               </td>
+            </tr>
+            <tr v-if="admin.isLoading && !admin.hasLoaded">
+              <td colspan="5"><div class="admin-state-loading">{{ $t('adminPanel.common.loading') }}</div></td>
+            </tr>
+            <tr v-else-if="!pagedVehicles.length">
+              <td colspan="5" class="table-empty">{{ $t('adminPanel.vehicles.empty') }}</td>
             </tr>
           </tbody>
         </table>
@@ -332,13 +347,13 @@ onMounted(async () => {
 
       <div class="table-footer">
         <div class="muted">
-          SHOWING {{ (page - 1) * perPage + 1 }} TO {{ Math.min(page * perPage, filteredVehicles.length) }} OF
+          SHOWING {{ filteredVehicles.length ? (page - 1) * perPage + 1 : 0 }} TO {{ Math.min(page * perPage, filteredVehicles.length) }} OF
           {{ admin.formatted.fmtNumber(filteredVehicles.length) }} VEHICLES
         </div>
         <div class="pager">
-          <button type="button" class="pager-btn" :disabled="page === 1" @click="page -= 1">‹</button>
-          <button type="button" class="pager-btn is-active">{{ page }}</button>
-          <button type="button" class="pager-btn" :disabled="page === totalPages" @click="page += 1">›</button>
+          <button type="button" class="pager-btn" :disabled="page === 1" :aria-label="$t('adminPanel.common.prevPage')" @click="page -= 1">‹</button>
+          <button type="button" class="pager-btn is-active" aria-current="page">{{ page }}</button>
+          <button type="button" class="pager-btn" :disabled="page === totalPages" :aria-label="$t('adminPanel.common.nextPage')" @click="page += 1">›</button>
         </div>
       </div>
     </section>
@@ -348,60 +363,60 @@ onMounted(async () => {
         <div class="modal-head">
           <div>
             <div class="modal-title">{{ showEdit ? 'Edit Vehicle' : 'Create Vehicle' }}</div>
-            <div class="modal-sub">Update vehicle information and image.</div>
+            <div class="modal-sub">{{ $t('updateVehicleInformationAndImage') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeModals"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeModals"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
 
 
         <div class="modal-body form-grid">
           <label class="field">
-            <span class="field-label">Vehicle Name</span>
+            <span class="field-label">{{ $t('vehicleName') }}</span>
             <input v-model="form.name" type="text" placeholder="e.g. Honda PCX 160" />
           </label>
           <label class="field">
-            <span class="field-label">Category/Type</span>
+            <span class="field-label">{{ $t('categoryType') }}</span>
             <input v-model="form.category" type="text" placeholder="motorbike, car..." />
           </label>
           <label class="field">
-            <span class="field-label">Brand</span>
+            <span class="field-label">{{ $t('brand') }}</span>
             <input v-model="form.brand" type="text" placeholder="Honda" />
           </label>
           <label class="field">
-            <span class="field-label">Model</span>
+            <span class="field-label">{{ $t('model') }}</span>
             <input v-model="form.model" type="text" placeholder="PCX 160" />
           </label>
           <label class="field">
-            <span class="field-label">Plate</span>
+            <span class="field-label">{{ $t('plate') }}</span>
             <input v-model="form.plate" type="text" placeholder="1AB-2345" />
           </label>
           <label class="field">
-            <span class="field-label">Price/Day</span>
+            <span class="field-label">{{ $t('pricePerDay') }}</span>
             <input v-model.number="form.price" type="number" min="0" />
           </label>
           <label class="field">
-            <span class="field-label">Status</span>
+            <span class="field-label">{{ $t('status') }}</span>
             <select v-model="form.status">
-              <option>Available</option>
-              <option>Rented</option>
-              <option>Maintenance</option>
+              <option value="Available">{{ $t('available') }}</option>
+              <option value="Rented">{{ $t('rented') }}</option>
+              <option value="Maintenance">{{ $t('maintenance') }}</option>
             </select>
           </label>
           <label class="field">
-            <span class="field-label">Shop</span>
+            <span class="field-label">{{ $t('shop') }}</span>
             <select v-model.number="form.shop_id">
-              <option :value="null">Unassigned / select a shop</option>
+              <option :value="null">{{ $t('unassignedSelectAShop') }}</option>
               <option v-for="shop in shopOptions" :key="shop.id" :value="shop.id">
                 {{ shop.name }} (ID: {{ shop.id }})
               </option>
             </select>
           </label>
           <label class="field span-2">
-            <span class="field-label">Description</span>
+            <span class="field-label">{{ $t('shopDescription') }}</span>
             <textarea v-model="form.description" rows="3" placeholder="Optional notes..."></textarea>
           </label>
           <label class="field span-2">
-            <span class="field-label">Vehicle Image</span>
+            <span class="field-label">{{ $t('vehicleImage') }}</span>
             <input type="file" accept="image/*" @change="onImageChange" />
             <div v-if="imagePreview || form.image_url" class="image-preview">
               <img :src="imagePreview || form.image_url" alt="Vehicle preview" />
@@ -410,9 +425,9 @@ onMounted(async () => {
         </div>
 
         <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" @click="closeModals">Cancel</button>
-          <button v-if="showEdit" type="button" class="btn btn-primary" @click="submitEdit">Save Changes</button>
-          <button v-else type="button" class="btn btn-primary" @click="submitCreate">Create Vehicle</button>
+          <button type="button" class="btn btn-ghost" @click="closeModals">{{ $t('cancel') }}</button>
+          <button v-if="showEdit" type="button" class="btn btn-primary" @click="submitEdit">{{ $t('saveChanges') }}</button>
+          <button v-else type="button" class="btn btn-primary" @click="submitCreate">{{ $t('createVehicle') }}</button>
         </div>
       </div>
     </div>
@@ -421,10 +436,10 @@ onMounted(async () => {
       <div class="modal modal--profile">
         <div class="modal-head">
           <div>
-            <div class="modal-title">Vehicle Details</div>
-            <div class="modal-sub">Read-only view</div>
+            <div class="modal-title">{{ $t('vehicleDetails') }}</div>
+            <div class="modal-sub">{{ $t('readOnlyView') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="showView = false"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="showView = false"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
         <div class="modal-body">
           <div class="vehicle-details">
@@ -443,35 +458,35 @@ onMounted(async () => {
             </div>
             <div class="detail-grid">
               <div class="detail-row">
-                <span class="detail-label">Brand</span>
+                <span class="detail-label">{{ $t('brand') }}</span>
                 <span class="detail-value">{{ selectedVehicleBrand }}</span>
               </div>
               <div class="detail-row">
-                <span class="detail-label">Model</span>
+                <span class="detail-label">{{ $t('model') }}</span>
                 <span class="detail-value">{{ selectedVehicleModel }}</span>
               </div>
               <div class="detail-row">
-                <span class="detail-label">Category</span>
+                <span class="detail-label">{{ $t('category') }}</span>
                 <span class="detail-value">{{ selectedVehicleCategory }}</span>
               </div>
               <div class="detail-row">
-                <span class="detail-label">Plate</span>
+                <span class="detail-label">{{ $t('plate') }}</span>
                 <span class="detail-value">{{ selectedVehiclePlate }}</span>
               </div>
               <div class="detail-row">
-                <span class="detail-label">Fuel</span>
+                <span class="detail-label">{{ $t('fuel') }}</span>
                 <span class="detail-value">{{ selectedVehicleFuel }}</span>
               </div>
               <div class="detail-row">
-                <span class="detail-label">Transmission</span>
+                <span class="detail-label">{{ $t('transmission') }}</span>
                 <span class="detail-value">{{ selectedVehicleTransmission }}</span>
               </div>
               <div class="detail-row">
-                <span class="detail-label">Price / Day</span>
+                <span class="detail-label">{{ $t('priceDay2') }}</span>
                 <span class="detail-value">{{ selectedVehiclePrice }}</span>
               </div>
               <div class="detail-row span-2">
-                <span class="detail-label">Description</span>
+                <span class="detail-label">{{ $t('shopDescription') }}</span>
                 <span class="detail-value">{{ selectedVehicleDescription }}</span>
               </div>
             </div>
@@ -538,7 +553,7 @@ onMounted(async () => {
   display: flex;
   gap: 0.75rem;
   font-size: 0.85rem;
-  color: #6b7280;
+  color: #64748b;
   flex-wrap: wrap;
 }
 
@@ -570,7 +585,7 @@ onMounted(async () => {
 .detail-value {
   font-size: 1rem;
   font-weight: 600;
-  color: #111827;
+  color: #0f172a;
 }
 
 .detail-row.span-2 {

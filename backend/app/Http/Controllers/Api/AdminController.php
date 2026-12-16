@@ -19,8 +19,8 @@ class AdminController extends Controller
         // Get total number of shops
         $totalShops = Shop::count();
         
-        // Get average rating from feedback
-        $averageRating = Feedback::avg('rating');
+        // Average of real customer ratings
+        $averageRating = \App\Models\Rating::avg('rating');
         
         // Round to 1 decimal place
         $averageRating = $averageRating ? round($averageRating, 1) : 0;

@@ -1,180 +1,107 @@
-
 <template>
-  <div class="container">
-    <!-- LEFT SIDE -->
-    <div class="left">
-        <div class="overlay">
-             <div class="logo">
-               <Logo src="/Images/logo-removebg.png" size="lg" :showTagline="false" />
-             </div>
+  <AuthShell>
+    <header class="auth-head">
+      <h1 class="auth-title">{{ $t('authWelcomeBack') }}</h1>
+      <p class="auth-subtitle">{{ $t('authSignInSubtitle') }}</p>
+    </header>
 
-          <div class="left-content">
-            <div class="hero-badge">
-              <span class="hero-badge-dot"></span>
-              Premium Car Rental
-            </div>
-            <h1>Start your journey<br /><span class="journey-highlight">in minutes.</span></h1>
-            <p>
-              Access a fleet of premium vehicles at your fingertips.
-              Rent for an hour, drive for a lifetime.
-            </p>
-          </div>
-
-          <div class="review-card">
-            <div class="stars">★★★★★</div>
-            <p class="review-text">
-              "The easiest rental experience I've ever had.
-              No paperwork, just pure driving pleasure."
-            </p>
-            <div class="review-user">
-              <strong>Alex Rivera</strong>
-              <span>Platinum Member</span>
-            </div>
-          </div>
-        </div>
-    </div>
-
-    <!-- RIGHT SIDE -->
-  <div class="right">
-
-      <!-- Floating decorative elements for right side -->
-      <div class="right-decor">
-        <div class="decor-circle circle-1"></div>
-        <div class="decor-circle circle-2"></div>
-        <div class="decor-circle circle-3"></div>
-        <div class="decor-dot dot-1"></div>
-        <div class="decor-dot dot-2"></div>
-        <div class="decor-dot dot-3"></div>
-        <div class="decor-dot dot-4"></div>
+    <form class="auth-form" @submit.prevent="handleLogin" novalidate>
+      <div v-if="finishingBooking" class="auth-alert auth-alert--info">
+        <i class="fa-solid fa-calendar-check" aria-hidden="true"></i>
+        <span>{{ $t('authFinishBooking') }}</span>
       </div>
-      <div class="form-box">
-        <div class="form-header">
-          <h2>Welcome Back</h2>
-          <p class="subtitle">Please enter your details to sign in</p>
+      <div aria-live="assertive">
+        <div v-if="generalError" class="auth-alert auth-alert--error" role="alert">
+          <i class="fa-solid fa-circle-exclamation" aria-hidden="true"></i>
+          <span>{{ generalError }}</span>
         </div>
+      </div>
 
-        <form @submit.prevent="handleLogin" novalidate>
-          <div class="location-guard-card" :class="{ granted: locationGranted }">
-            <div class="guard-icon">
-              <i :class="locationGranted ? 'fa-solid fa-circle-check' : 'fa-solid fa-location-crosshairs'"></i>
-            </div>
-            <div class="guard-copy">
-              <strong>{{ locationGranted ? 'Location access granted' : 'Location access is required' }}</strong>
-              <p>
-                {{
-                  locationGranted
-                    ? 'You can now sign in and use live route distance to shops.'
-                    : 'Please allow location access before Login and Register.'
-                }}
-              </p>
-              <button
-                v-if="!locationGranted"
-                type="button"
-                class="location-enable-btn"
-                @click="requestLocationAccess"
-                :disabled="isRequestingLocation"
-              >
-                {{ isRequestingLocation ? 'Detecting location...' : 'Allow Location Access' }}
-              </button>
-            </div>
-          </div>
+      <div class="auth-field">
+        <label class="auth-label" for="login-email">{{ $t('emailAddress') }}</label>
+        <div class="auth-input" :class="{ 'has-error': errors.email }">
+          <i class="fa-solid fa-envelope auth-input__icon" aria-hidden="true"></i>
+          <input
+            id="login-email"
+            type="email"
+            inputmode="email"
+            autocomplete="email"
+            placeholder="name@example.com"
+            v-model="form.email"
+            :aria-invalid="errors.email ? 'true' : 'false'"
+            aria-describedby="login-email-error"
+            required
+          />
+        </div>
+        <div id="login-email-error" aria-live="polite">
+          <p v-if="errors.email" class="auth-field__error">{{ errors.email }}</p>
+        </div>
+      </div>
 
-          <!-- Error Alert -->
-          <div v-if="generalError" class="error-alert">
-            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="10"></circle>
-              <line x1="12" y1="8" x2="12" y2="12"></line>
-              <line x1="12" y1="16" x2="12.01" y2="16"></line>
-            </svg>
-            <span>{{ generalError }}</span>
-          </div>
-
-          <div class="form-group">
-            <label><span class="required-star">*</span> Email Address</label>
-            <input 
-              type="email" 
-              placeholder="name@example.com" 
-              v-model="form.email" 
-              :class="{ 'error': errors.email }"
-              required 
-            />
-            <span class="error-text" v-if="errors.email">{{ errors.email }}</span>
-          </div>
-
-          <div class="form-group">
-            <label><span class="required-star">*</span> Password</label>
-            <div class="password-input-wrapper">
-              <input 
-                :type="showPassword ? 'text' : 'password'" 
-                placeholder="Enter your password" 
-                v-model="form.password"
-                autocomplete="current-password"
-                :class="{ 'error': errors.password }"
-                required 
-              />
-              <button type="button" class="toggle-password" @click="showPassword = !showPassword">
-                <svg v-if="showPassword" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                  <circle cx="12" cy="12" r="3"></circle>
-                </svg>
-                <svg v-else xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
-                  <line x1="1" y1="1" x2="23" y2="23"></line>
-                </svg>
-              </button>
-            </div>
-            <span class="error-text danger-text" v-if="errors.password">{{ errors.password }}</span>
-          </div>
-
-          <div class="form-options">
-            <label class="checkbox">
-              <input type="checkbox" v-model="form.remember" />
-              <span>Remember me</span>
-            </label>
-          </div>
-
-          <button type="submit" class="login-btn" :disabled="isLoading">
-            <span v-if="!isLoading">Sign In</span>
-            <span v-else>Signing in...</span>
+      <div class="auth-field">
+        <label class="auth-label" for="login-password">{{ $t('password') }}</label>
+        <div class="auth-input" :class="{ 'has-error': errors.password }">
+          <i class="fa-solid fa-lock auth-input__icon" aria-hidden="true"></i>
+          <input
+            id="login-password"
+            :type="showPassword ? 'text' : 'password'"
+            autocomplete="current-password"
+            :placeholder="$t('loginPasswordPlaceholder')"
+            v-model="form.password"
+            :aria-invalid="errors.password ? 'true' : 'false'"
+            aria-describedby="login-password-error"
+            required
+          />
+          <button
+            type="button"
+            class="auth-input__toggle"
+            :aria-label="showPassword ? $t('hidePassword') : $t('showPassword')"
+            :aria-pressed="showPassword ? 'true' : 'false'"
+            @click="showPassword = !showPassword"
+          >
+            <i :class="['fa-solid', showPassword ? 'fa-eye-slash' : 'fa-eye']" aria-hidden="true"></i>
           </button>
-        </form>
-
-        <div class="register-prompt">
-          <span>Don't have an account?</span>
-          <router-link to="/register" class="register-link">Register</router-link>
         </div>
-
-        <div class="divider">
-          <span>OR CONTINUE WITH</span>
+        <div id="login-password-error" aria-live="polite">
+          <p v-if="errors.password" class="auth-field__error">{{ errors.password }}</p>
         </div>
-
-       
-
-        <p class="terms">
-          By signing in, you agree to GoRent's
-          <a href="#">Terms of Service</a> and
-          <a href="#">Privacy Policy</a>.
-        </p>
       </div>
-    </div>
-  </div>
+
+      <label class="auth-check">
+        <input type="checkbox" v-model="form.remember" />
+        <span>{{ $t('rememberMe') }}</span>
+      </label>
+
+      <button type="submit" class="auth-btn auth-btn--primary auth-btn--block" :disabled="isLoading" :aria-busy="isLoading ? 'true' : 'false'">
+        <span v-if="isLoading" class="auth-spinner" aria-hidden="true"></span>
+        <span>{{ isLoading ? $t('authSigningIn') : $t('authSignInAction') }}</span>
+      </button>
+    </form>
+
+    <p class="auth-switch">
+      {{ $t('authNewHere') }}
+      <RouterLink :to="registerLink" class="auth-link">{{ $t('authCreateAccountLink') }}</RouterLink>
+    </p>
+
+    <p class="auth-terms">{{ $t('terms') }}</p>
+  </AuthShell>
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted, reactive, ref } from "vue";
-import { useRouter } from "vue-router";
+import { computed, reactive, ref } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import { useI18n } from "vue-i18n";
 import { loginUser } from "../../services/auth";
-import { hasLocationAccess, saveLocationAccess } from "../../utils/locationAccess";
-import "../../css/login.css";
-import Logo from '@/components/Logo.vue'
+import AuthShell from "./AuthShell.vue";
+
+const { t } = useI18n();
 
 const router = useRouter();
+const route = useRoute();
 const isLoading = ref(false);
 const errors = ref({});
 const showPassword = ref(false);
 const generalError = ref("");
-const locationGranted = ref(hasLocationAccess());
-const isRequestingLocation = ref(false);
 
 const form = reactive({
   email: "",
@@ -182,21 +109,62 @@ const form = reactive({
   remember: false,
 });
 
-const syncLocationState = () => {
-  locationGranted.value = hasLocationAccess();
+// Only follow internal paths ("/x"), never protocol-relative or absolute URLs.
+const safeRedirect = () => {
+  const raw = Array.isArray(route.query.redirect) ? route.query.redirect[0] : route.query.redirect;
+  const value = typeof raw === "string" ? raw : "";
+  if (!value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return "";
+  if (value.startsWith("/login") || value.startsWith("/register")) return "";
+  return value;
+};
+
+// A visitor sent here to finish a booking keeps that destination if they sign up instead.
+const registerLink = computed(() => {
+  const redirect = safeRedirect();
+  return redirect ? { path: "/register", query: { role: "customer", redirect } } : "/register";
+});
+
+const finishingBooking = computed(() => safeRedirect().startsWith("/booking"));
+
+const homeForRole = (role) => {
+  if (role === "admin") return "/admin";
+  if (role === "shop_owner") return "/dashboard";
+  return "/view_shop";
+};
+
+const friendlyLoginError = (error) => {
+  const status = error?.response?.status;
+  const responseData = error?.response?.data;
+  if (!error?.response) {
+    return t("errorNetwork");
+  }
+  if (status === 403) {
+    return responseData?.message || t("accountSuspended");
+  }
+  if (status >= 500) {
+    return t("errorServer");
+  }
+  if (status === 429) {
+    return t("errorTooManyAttempts");
+  }
+  const firstField = responseData?.errors ? Object.keys(responseData.errors)[0] : null;
+  const fieldMessage = firstField
+    ? Array.isArray(responseData.errors[firstField])
+      ? responseData.errors[firstField][0]
+      : responseData.errors[firstField]
+    : "";
+  return fieldMessage || responseData?.message || t("invalidEmailOrPassword");
 };
 
 const handleLogin = async () => {
   errors.value = {};
   generalError.value = "";
 
-  if (!form.email) {
-    errors.value.email = "Email is required";
-    return;
-  }
-  
-  if (!form.password) {
-    errors.value.password = "Password is required";
+  const nextErrors = {};
+  if (!form.email) nextErrors.email = t("emailRequired");
+  if (!form.password) nextErrors.password = t("passwordRequired");
+  if (Object.keys(nextErrors).length) {
+    errors.value = nextErrors;
     return;
   }
 
@@ -210,82 +178,18 @@ const handleLogin = async () => {
 
     const token = data?.token || data?.access_token;
     const user = data?.user || data?.data?.user;
-    
+
     if (!token) {
-      throw new Error('Invalid response: missing token');
+      generalError.value = t("errorServer");
+      return;
     }
 
-    console.log('Login successful:', { user, token });
-
-    // Redirect based on user role
-    const userRole = user?.role;
-    if (userRole === 'admin') {
-      router.push('/admin');
-    } else if (userRole === 'shop_owner') {
-      router.push('/dashboard');
-    } else {
-      router.push('/view_shop');
-    }
+    // Return to the page that asked for login (the router guard still checks the role).
+    router.push(safeRedirect() || homeForRole(user?.role));
   } catch (error) {
-    console.error('Login error:', error);
-    const responseData = error?.response?.data;
-    const firstField = responseData?.errors ? Object.keys(responseData.errors)[0] : null;
-    const fieldMessage = firstField
-      ? Array.isArray(responseData.errors[firstField])
-        ? responseData.errors[firstField][0]
-        : responseData.errors[firstField]
-      : '';
-    const apiMessage = fieldMessage || responseData?.message;
-    generalError.value = apiMessage || error.message || 'Invalid email or password';
+    generalError.value = friendlyLoginError(error);
   } finally {
     isLoading.value = false;
   }
 };
-
-const requestLocationAccess = () => {
-  if (isRequestingLocation.value) return;
-  if (!navigator?.geolocation) {
-    generalError.value = "Your browser does not support geolocation.";
-    return;
-  }
-
-  isRequestingLocation.value = true;
-  generalError.value = "";
-
-  navigator.geolocation.getCurrentPosition(
-    (position) => {
-      const location = saveLocationAccess({
-        lat: position.coords.latitude,
-        lng: position.coords.longitude,
-      });
-      locationGranted.value = Boolean(location);
-      isRequestingLocation.value = false;
-      if (!location) {
-        generalError.value = "Could not save location. Please try again.";
-        return;
-      }
-      window.dispatchEvent(
-        new CustomEvent("location-access-updated", {
-          detail: { granted: true, location },
-        })
-      );
-    },
-    (error) => {
-      isRequestingLocation.value = false;
-      generalError.value =
-        error?.code === 1
-          ? "Location permission was denied. Please allow it to continue."
-          : "Unable to get your location. Please try again.";
-    },
-    { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
-  );
-};
-
-onMounted(() => {
-  window.addEventListener("location-access-updated", syncLocationState);
-});
-
-onBeforeUnmount(() => {
-  window.removeEventListener("location-access-updated", syncLocationState);
-});
 </script>

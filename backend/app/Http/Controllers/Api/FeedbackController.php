@@ -43,7 +43,7 @@ class FeedbackController extends Controller
                 return $query->whereRaw('0 = 1');
             })
             ->orderBy('created_at', 'desc')
-            ->paginate(15);
+            ->paginate(min(max((int) $request->query('per_page', 15), 1), 500));
         
         // Transform the collection to include vehicle_name and user profile picture
         $feedback->getCollection()->transform(function ($item) {

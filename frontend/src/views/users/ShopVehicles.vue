@@ -1,22 +1,22 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { API_ORIGIN } from '@/services/apiBase'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { vehicleApi, shopApi, ratingApi } from '@/services/api'
+import { useI18n } from 'vue-i18n'
+import api, { vehicleApi, shopApi, ratingApi } from '@/services/api'
 import { userService } from '../../services/database.js'
 import { readStoredLocation } from '@/utils/locationAccess'
+import { extractCoordinatesFromMapUrl, haversineDistanceKm } from '@/utils/shopLocation'
 import CommonFooter from '../../components/CommonFooter.vue'
 import '../../css/ShopVehicle.css'
 import '@/css/customer-responsive.css'
 import UserNavbar from '@/components/UserNavbar.vue'
+import MobileCustomerLayout from '@/components/MobileCustomerLayout.vue'
 import { cacheSelectedShop, clearSelectedShopCache } from '@/utils/shopSelectionCache'
 
 const route = useRoute()
 const router = useRouter()
-const navItems = [
-  { label: 'Home', route: '/view_shop' },
-  { label: 'My Bookings', route: '/my-bookings' },
-  { label: 'Profile', route: '/user/profile' }
-]
+const { t } = useI18n()
 
 const shopId = computed(() => route.params.id)
 const vehicles = ref([])
@@ -36,10 +36,6 @@ const originCoords = ref(
 )
 
 const currentUser = computed(() => userService.getCurrentUser())
-const activeNavLabel = computed(() => {
-  const matchedItem = navItems.find((item) => item.route && route.path.startsWith(item.route))
-  return matchedItem?.label || 'My Bookings'
-})
 
 const isOwnerRole = computed(() => {
   const role = String(currentUser.value?.role || '').toLowerCase()
@@ -60,17 +56,7 @@ const getShopImage = () => {
   return `${getApiOrigin()}/storage/${normalized.replace(/^storage\//, '')}`
 }
 
-const getApiOrigin = () => {
-  try {
-    const currentOrigin = window.location.origin
-    if (currentOrigin.includes('5173')) {
-      return 'http://127.0.0.1:8000'
-    }
-    return currentOrigin
-  } catch {
-    return 'http://127.0.0.1:8000'
-  }
-}
+const getApiOrigin = () => API_ORIGIN
 
 const resolveVehicleImageUrl = (value) => {
   if (!value || typeof value !== 'string') return value
@@ -133,7 +119,7 @@ const normalizeVehicle = (vehicle) => {
 
   return {
     id: vehicle.id,
-    name: vehicle.name || 'Unnamed Vehicle',
+    name: vehicle.name || [vehicle.brand, vehicle.model].filter(Boolean).join(' ') || t('vehicle2'),
     brand: vehicle.brand || '',
     model: vehicle.model || '',
     type: normalizedType,
@@ -141,7 +127,7 @@ const normalizeVehicle = (vehicle) => {
     price_per_day: Number(vehicle.price_per_day || vehicle.price || 0),
     fuel_type: vehicle.fuel_type || vehicle.fuel || '',
     transmission: vehicle.transmission || '',
-    status: vehicle.status || 'Available',
+    status: vehicle.status || 'available',
     description: vehicle.description || '',
     imageUrl: resolveVehicleImageUrl(imageUrl),
     photos: parsedPhotos,
@@ -159,22 +145,26 @@ const normalizeVehicle = (vehicle) => {
   }
 }
 
-const fetchVehicles = async () => {
-  isLoading.value = true
-  error.value = ''
+// `silent` refreshes keep the current grid on screen (no loading flash).
+const fetchVehicles = async ({ silent = false } = {}) => {
+  if (!silent) {
+    isLoading.value = true
+    error.value = ''
+  }
 
   try {
-    const response = await vehicleApi.getAll({ shop_id: shopId.value })
+    const response = await vehicleApi.getAll({ shop_id: shopId.value, per_page: 500 })
     const data = response.data.data || response.data || []
-    vehicles.value = data.map(normalizeVehicle)
-    
-    // Fetch active bookings to calculate available vehicles
+    vehicles.value = (Array.isArray(data) ? data : [])
+      .filter((v) => !v.shop_id || String(v.shop_id) === String(shopId.value))
+      .map(normalizeVehicle)
+    error.value = ''
+
     await fetchActiveBookings()
-  } catch (err) {
-    console.error('Error fetching vehicles:', err)
-    error.value = 'Failed to load vehicles. Please try again.'
+  } catch {
+    if (!silent) error.value = t('loadVehiclesFailed')
   } finally {
-    isLoading.value = false
+    if (!silent) isLoading.value = false
   }
 }
 
@@ -189,37 +179,46 @@ const fetchActiveBookings = async () => {
   }
 
   try {
-    const response = await fetch(`http://127.0.0.1:8000/api/bookings?shop_id=${shopId.value}`, {
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
-      },
-    })
-    const result = await response.json()
-    const bookings = result.data || result || []
+    const response = await api.get('/bookings', { params: { shop_id: shopId.value } })
+    const result = response?.data
+    const bookings = Array.isArray(result?.data) ? result.data : Array.isArray(result) ? result : []
 
+    // Count only bookings that occupy a unit TODAY: start_date <= today < start_date + total_days.
+    const today = toLocalYmd(new Date())
     const counts = {}
     bookings.forEach((booking) => {
-      const vehicleId = booking.vehicle_id
-      const status = booking.status?.toLowerCase() || ''
-      if (!['returned', 'completed', 'cancelled', 'canceled'].includes(status)) {
-        counts[vehicleId] = (counts[vehicleId] || 0) + 1
+      const status = String(booking.status || '').toLowerCase()
+      if (['returned', 'completed', 'cancelled', 'canceled', 'rejected'].includes(status)) return
+      const start = String(booking.start_date || '').slice(0, 10)
+      if (!start) return
+      const end = addDaysYmd(start, Math.max(1, Number(booking.total_days) || 1))
+      if (start <= today && today < end) {
+        counts[booking.vehicle_id] = (counts[booking.vehicle_id] || 0) + 1
       }
     })
     activeBookingsMap.value = counts
-  } catch (err) {
-    console.error('Error fetching active bookings:', err)
+  } catch {
     activeBookingsMap.value = {}
   }
 }
 
-// Calculate available vehicles (total - active bookings)
-const getAvailableVehicles = (vehicle) => {
-  if (typeof vehicle.available_vehicles === 'number') {
-    return Math.max(0, Math.trunc(vehicle.available_vehicles))
-  }
+// Local (Cambodia) calendar dates as YYYY-MM-DD strings
+function toLocalYmd(date) {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+function addDaysYmd(ymd, n) {
+  const [y, m, d] = String(ymd).split('-').map(Number)
+  const date = new Date(y, (m || 1) - 1, d || 1)
+  date.setDate(date.getDate() + n)
+  return toLocalYmd(date)
+}
 
-  const total = vehicle.total_vehicles || 1
+// Units free today (total - bookings overlapping today)
+const getAvailableVehicles = (vehicle) => {
+  const total = Number(vehicle.total_vehicles) || 1
   const activeBookings = activeBookingsMap.value[vehicle.id] || 0
   return Math.max(0, total - activeBookings)
 }
@@ -250,8 +249,7 @@ const fetchVehicleRatingSummary = async () => {
     const response = await ratingApi.getVehicleRatingsSummary()
     const entries = Array.isArray(response.data) ? response.data : []
     buildRatingSummaryMap(entries)
-  } catch (err) {
-    console.error('Error fetching vehicle rating summary:', err)
+  } catch {
     ratingSummaryMap.value = {}
   }
 }
@@ -262,9 +260,8 @@ const fetchShop = async () => {
   try {
     const response = await shopApi.getById(shopId.value)
     shop.value = response.data?.data || response.data || null
-  } catch (err) {
-    console.error('Error fetching shop:', err)
-    shopError.value = 'Failed to load shop details. Please try again later.'
+  } catch {
+    shopError.value = t('loadShopFailed')
     shop.value = null
   } finally {
     isLoadingShop.value = false
@@ -283,15 +280,11 @@ const syncShopSelectionCache = () => {
 watch([() => shopId.value, shopDisplayName], syncShopSelectionCache, { immediate: true })
 
 const goBack = () => {
-  router.push('/view_shop')
-}
-
-const handleLogout = async () => {
-  await userService.logout()
-  localStorage.removeItem('auth_token')
-  localStorage.removeItem('token')
-  localStorage.removeItem('user')
-  router.push('/login')
+  if (window.history.length > 1) {
+    router.back()
+  } else {
+    router.push('/view_shop')
+  }
 }
 
 const viewVehicleDetails = (vehicle) => {
@@ -304,6 +297,29 @@ const getStatusClass = (status) => {
   if (s === 'rented') return 'status-rented'
   if (s === 'maintenance') return 'status-maintenance'
   return 'status-available'
+}
+
+const vehicleStatusLabel = (status) => {
+  const key = String(status || 'available').toLowerCase()
+  const map = {
+    available: 'vehicleStatusAvailable',
+    active: 'vehicleStatusAvailable',
+    rented: 'vehicleStatusRented',
+    booked: 'vehicleStatusRented',
+    maintenance: 'vehicleStatusMaintenance',
+    inactive: 'vehicleStatusUnavailable',
+    unavailable: 'vehicleStatusUnavailable'
+  }
+  return map[key] ? t(map[key]) : String(status)
+}
+
+// Status shown on the card: "Booked today" when every unit is out today.
+const cardStatus = (vehicle) => {
+  const s = String(vehicle.status || 'available').toLowerCase()
+  if (s === 'available' && getAvailableVehicles(vehicle) <= 0) {
+    return { cls: 'status-rented', label: t('bookedToday') }
+  }
+  return { cls: getStatusClass(vehicle.status), label: vehicleStatusLabel(vehicle.status) }
 }
 
 const vehiclesWithRatingInfo = computed(() => {
@@ -347,28 +363,38 @@ const filteredVehicles = computed(() => {
 })
 
 const categoryButtons = [
-  { label: 'All', value: 'all' },
-  { label: 'Motorbikes', value: 'motorbike' },
-  { label: 'Bicycles', value: 'bicycle' },
-  { label: 'Cars', value: 'car' }
+  { labelKey: 'categoryAll', value: 'all' },
+  { labelKey: 'categoryMotorbikes', value: 'motorbike' },
+  { labelKey: 'categoryBicycles', value: 'bicycle' },
+  { labelKey: 'categoryCars', value: 'car' }
 ]
 
+// Refresh availability quietly when the user comes back to this tab
+const handleWindowFocus = () => {
+  if (document.visibilityState === 'visible' && !isLoading.value) {
+    fetchVehicles({ silent: true })
+  }
+}
 
 onMounted(() => {
+  window.scrollTo(0, 0)
   fetchVehicles()
   fetchShop()
   fetchVehicleRatingSummary()
-  
-  // Refresh bookings when user returns to this page
-  window.addEventListener('focus', handleVisibilityChange)
+  window.addEventListener('focus', handleWindowFocus)
 })
 
-// Handle visibility change to refresh when user returns to this page
-const handleVisibilityChange = () => {
-  if (document.visibilityState === 'visible') {
-    fetchVehicles()
-  }
-}
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', handleWindowFocus)
+})
+
+// Navigating from one shop to another reuses this component
+watch(shopId, (next, prev) => {
+  if (!next || next === prev) return
+  selectedCategory.value = 'all'
+  fetchVehicles()
+  fetchShop()
+})
 
 const selectedShopCoords = computed(() => {
   if (!shop.value) return null
@@ -388,23 +414,11 @@ const selectedShopCoords = computed(() => {
 
 const selectedShopMapLink = computed(() => String(shop.value?.map_url || shop.value?.location || '').trim())
 
-const calculateDistanceKm = (lat1, lng1, lat2, lng2) => {
-  const toRad = (v) => (v * Math.PI) / 180
-  const earthRadiusKm = 6371
-  const dLat = toRad(lat2 - lat1)
-  const dLng = toRad(lng2 - lng1)
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2)
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
-  return earthRadiusKm * c
-}
-
 const distanceKm = computed(() => {
   const origin = originCoords.value
   const dest = selectedShopCoords.value
   if (!origin || !dest) return null
-  return calculateDistanceKm(origin.lat, origin.lng, dest.lat, dest.lng)
+  return haversineDistanceKm(origin.lat, origin.lng, dest.lat, dest.lng)
 })
 
 // Optional: Google Maps Embed API key to render the richer place card UI when available
@@ -420,17 +434,15 @@ const mapEmbedUrl = computed(() => {
   if (address) queryParts.push(address)
   const baseQuery = queryParts.join(', ') || fallback
 
-  if (mapMode.value === 'route' && originCoords.value && coords) {
-    return `https://www.google.com/maps/dir/?api=1&origin=${originCoords.value.lat},${originCoords.value.lng}&destination=${coords.lat},${coords.lng}&travelmode=driving`
-  }
-
+  // Directions pages cannot be framed; "Route" mode keeps the place map and
+  // the "Open in Google Maps" button opens turn-by-turn directions.
   if (googleMapsEmbedKey) {
     const placeTarget = coords ? `${coords.lat},${coords.lng}` : baseQuery
-    const mapType = mapMode.value === 'road' ? 'roadmap' : 'satellite'
+    const mapType = mapMode.value === 'satellite' ? 'satellite' : 'roadmap'
     return `https://www.google.com/maps/embed/v1/place?key=${googleMapsEmbedKey}&q=${encodeURIComponent(placeTarget)}&maptype=${mapType}`
   }
 
-  const tile = mapMode.value === 'road' ? 'm' : 'k'
+  const tile = mapMode.value === 'satellite' ? 'k' : 'm'
   if (coords) {
     return `https://www.google.com/maps?q=${encodeURIComponent(baseQuery)}&ll=${coords.lat},${coords.lng}&t=${tile}&z=18&output=embed`
   }
@@ -481,80 +493,59 @@ const openMap = () => {
   const destWithCoords = coords ? `${destination} (${coords.lat},${coords.lng})` : destination
   window.open(`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destWithCoords)}`, '_blank')
 }
-
-const extractCoordinatesFromMapUrl = (value) => {
-  const url = String(value || '').trim()
-  if (!url) return null
-  const patterns = [
-    /@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
-    /[?&](?:q|query|ll|destination|origin)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
-    /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
-  ]
-  for (const pattern of patterns) {
-    const match = url.match(pattern)
-    if (!match) continue
-    const lat = Number(match[1])
-    const lng = Number(match[2])
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue
-    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue
-    return { lat, lng }
-  }
-  return null
-}
 </script>
 
 <template>
+  <MobileCustomerLayout :title="shopDisplayName || $t('availableVehicles')" :show-back="true" back-to="/view_shop">
   <div class="shop-vehicles-wrapper">
   <div class="shop-vehicles-page">
-    <UserNavbar
-      :nav-items="navItems"
-      :active-label="activeNavLabel"
-      :show-fallback-message="false"
-      @logout-request="handleLogout"
-    />
+    <UserNavbar :show-fallback-message="false" />
 
     <main class="vehicles-content">
+      <div class="booking-back-bar">
+        <button class="btn-back-top" type="button" @click="goBack">
+          <i class="fa-solid fa-arrow-left" aria-hidden="true"></i>
+          <span>{{ $t('backToShops') }}</span>
+        </button>
+      </div>
       <div class="page-header">
-        <h1>Available Vehicles</h1>
-        <p>Browse vehicles from this shop</p>
+        <h1>{{ $t('availableVehicles') }}</h1>
+        <p>{{ $t('browseVehiclesFromThisShop') }}</p>
       </div>
 
-      <div v-if="shopError" class="status-box error" style="margin-bottom: 1rem;">
-        {{ shopError }}
+      <div v-if="shopError" class="status-box error shop-error-box">
+        <span>{{ shopError }}</span>
+        <button type="button" class="retry-btn" @click="fetchShop">{{ $t('retry') }}</button>
       </div>
 
       <div v-if="isOwnerRole" class="owner-shop-card">
         <div class="owner-top-row">
           <div class="owner-avatar">
-            <img v-if="getShopImage()" :src="getShopImage()" alt="Shop" />
+            <img v-if="getShopImage()" :src="getShopImage()" :alt="shop?.name || ''" />
             <div v-else class="owner-avatar-placeholder">
               {{ shop?.name?.slice(0, 1) || 'S' }}
             </div>
           </div>
-          <div class="owner-actions">
-            <button class="owner-btn primary-btn" type="button">Change Image</button>
-            <button class="owner-btn secondary-btn" type="button">Delete Image</button>
-          </div>
           <span class="owner-status" :class="shop?.status === 'active' ? 'is-active' : 'is-inactive'">
-            {{ shop?.status ? shop.status.charAt(0).toUpperCase() + shop.status.slice(1) : 'Draft' }}
+            {{ shop?.status ? shop.status.charAt(0).toUpperCase() + shop.status.slice(1) : '—' }}
           </span>
         </div>
         <div class="owner-info-grid">
           <div class="owner-info-card">
-            <p>Shop Name</p>
-            <strong>{{ shop?.name || 'Your Shop' }}</strong>
+            <p>{{ $t('shopName3') }}</p>
+            <strong>{{ shop?.name || '—' }}</strong>
           </div>
           <div class="owner-info-card">
-            <p>Owner</p>
-            <strong>{{ shop?.owner_name || 'Owner Name' }}</strong>
+            <p>{{ $t('owner') }}</p>
+            <strong>{{ shop?.owner_name || shop?.owner?.name || '—' }}</strong>
           </div>
           <div class="owner-info-card">
-            <p>Phone</p>
-            <strong>{{ shop?.phone || 'N/A' }}</strong>
+            <p>{{ $t('shopPhone') }}</p>
+            <strong>{{ shop?.phone || '—' }}</strong>
           </div>
           <div class="owner-info-card">
-            <p>Address</p>
-            <strong>{{ shop?.address || 'Add address' }}</strong>
+            <p>{{ $t('address') }}</p>
+            <strong>{{ shop?.address || '—' }}</strong>
           </div>
         </div>
       </div>
@@ -564,29 +555,29 @@ const extractCoordinatesFromMapUrl = (value) => {
           <button
             v-for="category in categoryButtons"
             :key="category.value"
+            type="button"
             class="chip"
             :class="{ active: selectedCategory === category.value }"
+            :aria-pressed="selectedCategory === category.value"
             @click="selectedCategory = category.value"
           >
-            {{ category.label }}
+            {{ $t(category.labelKey) }}
           </button>
         </div>
         <p class="results-text">
-          {{ filteredVehicles.length }} vehicles found
-          <span v-if="shop?.name">in {{ shop.name }}</span>
+          {{ $t('vehiclesFoundIn', { count: filteredVehicles.length, shop: shop?.name || '' }) }}
         </p>
       </div>
 
 
-      <div v-if="isLoading" class="status-box">Loading vehicles...</div>
-      <div v-else-if="error" class="status-box error">{{ error }}</div>
-      <div v-else-if="vehicles.length === 0" class="status-box">
-        No vehicles available at this shop yet.
+      <div v-if="isLoading" class="status-box">{{ $t('loadingVehicles') }}</div>
+      <div v-else-if="error" class="status-box error shop-error-box">
+        <span>{{ error }}</span>
+        <button type="button" class="retry-btn" @click="fetchVehicles()">{{ $t('retry') }}</button>
       </div>
+      <div v-else-if="vehicles.length === 0" class="status-box">{{ $t('noVehiclesAvailableAtThisShopYet') }}</div>
 
-      <div v-else-if="filteredVehicles.length === 0" class="status-box">
-        No vehicles match this category.
-      </div>
+      <div v-else-if="filteredVehicles.length === 0" class="status-box">{{ $t('noVehiclesMatchThisCategory') }}</div>
 
       <div v-else class="vehicles-grid">
         <article v-for="vehicle in filteredVehicles" :key="vehicle.id" class="vehicle-card">
@@ -598,16 +589,16 @@ const extractCoordinatesFromMapUrl = (value) => {
               @error="vehicle.imageUrl = ''" 
             />
             <div v-else class="no-image">
-              <i class="fa-solid fa-car"></i>
+              <i class="fa-solid fa-motorcycle" aria-hidden="true"></i>
             </div>
-            <span :class="'status-badge ' + getStatusClass(vehicle.status)">
-              {{ vehicle.status }}
+            <span :class="'status-badge ' + cardStatus(vehicle).cls">
+              {{ cardStatus(vehicle).label }}
             </span>
           </div>
           
           <div class="vehicle-card-content">
             <h3>{{ vehicle.name }}</h3>
-            <p class="vehicle-type">{{ vehicle.type }} - {{ vehicle.brand }} {{ vehicle.model }}</p>
+            <p class="vehicle-type">{{ [vehicle.type, [vehicle.brand, vehicle.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ') }}</p>
             
             <div class="vehicle-details">
               <div class="detail-item" v-if="vehicle.plate_number">
@@ -624,27 +615,27 @@ const extractCoordinatesFromMapUrl = (value) => {
               </div>
               <div class="detail-item available-stock" v-if="vehicle.total_vehicles">
                 <i class="fa-solid fa-car"></i>
-                <span>{{ getAvailableVehicles(vehicle) }} available</span>
+                <span>{{ getAvailableVehicles(vehicle) }} {{ $t('availableLower') }}</span>
               </div>
             </div>
 
             <div class="vehicle-rating" v-if="vehicle.rating">
-              <i class="fa-solid fa-star"></i>
+              <i class="fa-solid fa-star" aria-hidden="true"></i>
               <span>{{ vehicle.rating.toFixed(1) }}</span>
               <small v-if="vehicle.ratingCount">({{ vehicle.ratingCount }})</small>
             </div>
 
             <div class="vehicle-price">
               <span class="price-amount">${{ vehicle.price_per_day }}</span>
-              <span class="price-period">/day</span>
+              <span class="price-period">{{ $t('perDayShort') }}</span>
             </div>
 
-            <button 
-              class="view-details-btn" 
+            <button
+              type="button"
+              class="view-details-btn"
               @click="viewVehicleDetails(vehicle)"
-              :disabled="getAvailableVehicles(vehicle) <= 0"
             >
-              {{ getAvailableVehicles(vehicle) <= 0 ? 'Not Available' : 'View Details' }}
+              {{ $t('viewDetails') }}
             </button>
           </div>
         </article>
@@ -655,28 +646,29 @@ const extractCoordinatesFromMapUrl = (value) => {
         <div class="map">
           <div class="map-toolbar">
             <div class="map-modes">
-              <button class="map-mode-btn" :class="{ active: mapMode === 'satellite' }" @click="mapMode = 'satellite'">Satellite</button>
-              <button class="map-mode-btn" :class="{ active: mapMode === 'road' }" @click="mapMode = 'road'">Roadmap</button>
-              <button class="map-mode-btn" :class="{ active: mapMode === 'route' }" @click="mapMode = 'route'">Route</button>
+              <button type="button" class="map-mode-btn" :class="{ active: mapMode === 'satellite' }" @click="mapMode = 'satellite'">{{ $t('satellite') }}</button>
+              <button type="button" class="map-mode-btn" :class="{ active: mapMode === 'road' }" @click="mapMode = 'road'">{{ $t('roadmap') }}</button>
+              <button type="button" class="map-mode-btn" :class="{ active: mapMode === 'route' }" @click="mapMode = 'route'">{{ $t('route') }}</button>
             </div>
-            <button class="map-locate-btn" :disabled="isLocating" @click="useMyLocation">
-              {{ isLocating ? 'Locating...' : 'Use My Location' }}
+            <button type="button" class="map-locate-btn" :disabled="isLocating" @click="useMyLocation">
+              {{ isLocating ? $t('locating') : $t('useMyLocation') }}
             </button>
           </div>
 
-          <p v-if="distanceKm !== null" class="distance-chip">
-            Distance to shop: <strong>{{ distanceKm.toFixed(2) }} km</strong>
+          <p v-if="distanceKm !== null" class="distance-chip">{{ $t('distanceToShop') }}<strong>{{ distanceKm.toFixed(2) }} km</strong>
           </p>
 
           <iframe
             class="map-frame"
             :src="mapEmbedUrl"
-            title="Google map location"
+:title="$t('shopLocation')"
             loading="lazy"
             referrerpolicy="no-referrer-when-downgrade"
           ></iframe>
           <div class="map-actions">
-            <button class="btn-reset open-map-btn" @click="openMap">Open in Google Maps</button>
+            <button type="button" class="btn-reset open-map-btn" @click="openMap">
+              {{ mapMode === 'route' ? $t('getDirections') : $t('openInGoogleMaps') }}
+            </button>
           </div>
         </div>
       </section>
@@ -686,6 +678,7 @@ const extractCoordinatesFromMapUrl = (value) => {
   <!-- Common Footer -->
   <CommonFooter />
   </div>
+  </MobileCustomerLayout>
 </template>
 <style scoped>
 .topbar {
@@ -711,20 +704,20 @@ const extractCoordinatesFromMapUrl = (value) => {
   border: none;
   font-size: 1.25rem;
   cursor: pointer;
-  color: #333;
+  color: #1e293b;
   padding: 0.5rem;
   border-radius: 8px;
   transition: background-color 0.2s;
 }
 
 .back-btn:hover {
-  background-color: #f0f0f0;
+  background-color: #f1f5f9;
 }
 
 .brand-icon {
   width: 40px;
   height: 40px;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: #2563eb;
   border-radius: 10px;
   display: flex;
   align-items: center;
@@ -736,7 +729,7 @@ const extractCoordinatesFromMapUrl = (value) => {
 .brand span {
   font-weight: 700;
   font-size: 1.25rem;
-  color: #333;
+  color: #1e293b;
 }
 
 .top-actions {
@@ -748,14 +741,14 @@ const extractCoordinatesFromMapUrl = (value) => {
 
 .user-display-name {
   font-weight: 500;
-  color: #333;
+  color: #1e293b;
 }
 
 .avatar {
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: #2563eb;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -785,12 +778,12 @@ const extractCoordinatesFromMapUrl = (value) => {
 
 .page-header h1 {
   font-size: 1.75rem;
-  color: #333;
+  color: #1e293b;
   margin-bottom: 0.5rem;
 }
 
 .page-header p {
-  color: #666;
+  color: #64748b;
 }
 
 .owner-shop-card {
@@ -859,14 +852,14 @@ const extractCoordinatesFromMapUrl = (value) => {
 }
 
 .primary-btn {
-  background: linear-gradient(135deg, #1d4ed8, #3b82f6);
+  background: linear-gradient(135deg, #1d4ed8, #2563eb);
   color: #fff;
   box-shadow: 0 10px 25px rgba(37, 99, 235, 0.3);
 }
 
 .secondary-btn {
   background: #e2e8f0;
-  color: #1f2937;
+  color: #1e293b;
   border: 1px solid #cfd7ea;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8);
 }
@@ -880,7 +873,7 @@ const extractCoordinatesFromMapUrl = (value) => {
   letter-spacing: 0.1em;
   text-transform: uppercase;
   background: #ecffef;
-  color: #047857;
+  color: #16a34a;
   border: 1px solid rgba(4, 120, 87, 0.3);
 }
 
@@ -909,14 +902,14 @@ const extractCoordinatesFromMapUrl = (value) => {
   margin: 0;
   font-size: 0.75rem;
   letter-spacing: 0.08em;
-  color: #6b7280;
+  color: #64748b;
 }
 
 .owner-info-card strong {
   display: block;
   margin-top: 6px;
   font-size: 1.05rem;
-  color: #111827;
+  color: #0f172a;
   font-weight: 600;
 }
 
@@ -968,7 +961,7 @@ const extractCoordinatesFromMapUrl = (value) => {
   padding: 3rem;
   background: white;
   border-radius: 12px;
-  color: #666;
+  color: #64748b;
   font-size: 1.1rem;
 }
 
@@ -1024,7 +1017,7 @@ const extractCoordinatesFromMapUrl = (value) => {
   border-radius: 8px;
   background: #ffffff;
   border: 1px solid #d8dee7;
-  color: #1e40af;
+  color: #1d4ed8;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -1049,7 +1042,7 @@ const extractCoordinatesFromMapUrl = (value) => {
   padding: 8px 12px;
   border-radius: 999px;
   background: #eff6ff;
-  color: #1e3a8a;
+  color: #0f172a;
   font-size: 0.85rem;
 }
 
@@ -1075,7 +1068,7 @@ const extractCoordinatesFromMapUrl = (value) => {
 .vehicle-card-image {
   position: relative;
   height: 200px;
-  background: #f8f9fa;
+  background: #f8fafc;
 }
 
 .vehicle-card-image img {
@@ -1127,12 +1120,12 @@ const extractCoordinatesFromMapUrl = (value) => {
 
 .vehicle-card-content h3 {
   font-size: 1.1rem;
-  color: #333;
+  color: #1e293b;
   margin-bottom: 0.25rem;
 }
 
 .vehicle-type {
-  color: #666;
+  color: #64748b;
   font-size: 0.875rem;
   margin-bottom: 1rem;
 }
@@ -1149,8 +1142,8 @@ const extractCoordinatesFromMapUrl = (value) => {
   align-items: center;
   gap: 0.375rem;
   font-size: 0.8rem;
-  color: #666;
-  background: #f3f4f6;
+  color: #64748b;
+  background: #f1f5f9;
   padding: 0.25rem 0.5rem;
   border-radius: 6px;
 }
@@ -1166,12 +1159,12 @@ const extractCoordinatesFromMapUrl = (value) => {
   align-items: center;
   gap: 4px;
   margin-bottom: 0.75rem;
-  color: #047857;
+  color: #16a34a;
   font-weight: 600;
 }
 
 .vehicle-rating i {
-  color: #fbbf24;
+  color: #f59e0b;
 }
 
 .vehicle-rating small {
@@ -1193,7 +1186,7 @@ const extractCoordinatesFromMapUrl = (value) => {
   gap: 0.5rem;
   margin-bottom: 1rem;
   padding: 0.5rem;
-  background: #f8f9fa;
+  background: #f8fafc;
   border-radius: 8px;
 }
 
@@ -1202,22 +1195,22 @@ const extractCoordinatesFromMapUrl = (value) => {
   align-items: center;
   gap: 0.25rem;
   font-size: 0.8rem;
-  color: #666;
+  color: #64748b;
 }
 
 .fee-item i {
-  color: #1e40af;
+  color: #1d4ed8;
 }
 
 .price-amount {
   font-size: 1.5rem;
   font-weight: 700;
-  color: #667eea;
+  color: #2563eb;
 }
 
 .price-period {
   font-size: 0.875rem;
-  color: #666;
+  color: #64748b;
 }
 
 .view-details-btn {
@@ -1237,7 +1230,7 @@ const extractCoordinatesFromMapUrl = (value) => {
 }
 
 .view-details-btn:disabled {
-  background: #9ca3af;
+  background: #94a3b8;
   cursor: not-allowed;
   opacity: 0.7;
 }
@@ -1254,5 +1247,28 @@ const extractCoordinatesFromMapUrl = (value) => {
   .vehicles-grid {
     grid-template-columns: 1fr;
   }
+}
+.shop-error-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.retry-btn {
+  border: 1px solid #2563eb;
+  background: #ffffff;
+  color: #2563eb;
+  border-radius: 8px;
+  padding: 6px 14px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.retry-btn:hover {
+  background: #eff6ff;
 }
 </style>

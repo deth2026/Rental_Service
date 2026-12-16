@@ -21,10 +21,10 @@
   --blue-600: #2563eb;
   --blue-100: #dbeafe;
   --blue-050: #eff6ff;
-  --line: #d1d5db;
-  --ink-800: #1f2937;
-  --ink-600: #4b5563;
-  --ok: #059669;
+  --line: #cbd5e1;
+  --ink-800: #1e293b;
+  --ink-600: #475569;
+  --ok: #16a34a;
   --err: #dc2626;
 }
 
@@ -45,10 +45,10 @@
   --blue-600: #2563eb;
   --blue-100: #dbeafe;
   --blue-050: #eff6ff;
-  --line: #d1d5db;
-  --ink-800: #1f2937;
-  --ink-600: #4b5563;
-  --ok: #059669;
+  --line: #cbd5e1;
+  --ink-800: #1e293b;
+  --ink-600: #475569;
+  --ok: #16a34a;
   --err: #dc2626;
   min-height: 100vh;
   padding: 20px;
@@ -87,8 +87,8 @@
 }
 
 .section-title {
-  margin-right: 940px;
-  color: #1f3d5a;
+  margin: 0;
+  color: #0f172a;
   font-size: 28px;
   font-weight: 700;
   flex: 0 0 auto;
@@ -111,11 +111,19 @@
 }
 
 .profile-avatar {
-  width: 100px;
-  height: 100px;
+  width: 120px;
+  height: 120px;
   border-radius: 50%;
   object-fit: cover;
-  border: 2px solid #bfdbfe;
+  border: 3px solid #ffffff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15), 0 8px 24px rgba(15, 23, 42, 0.12);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  background: #f1f5f9;
+}
+
+.profile-avatar:hover {
+  transform: scale(1.03);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25), 0 12px 32px rgba(15, 23, 42, 0.18);
 }
 
  .avatar-actions {
@@ -138,9 +146,9 @@
 }
 
 .btn-muted {
-    background: #eef2ff;
+    background: #eff6ff;
     border: none;
-    color: #1f2937;
+    color: #1e293b;
 }
 
 .avatar-row {
@@ -160,9 +168,9 @@
   grid-template-columns: 1fr 1fr;
   gap: 12px;
   padding: 18px;
-  background: #f5f7fb;
+  background: #f8fafc;
   border-radius: 20px;
-  border: 1px solid #e1e7f2;
+  border: 1px solid #e2e8f0;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.6);
 }
 
@@ -184,7 +192,7 @@
   gap: 16px;
   padding: 12px 14px;
   background: #ffffff;
-  border: 1px solid #d5e7eb;
+  border: 1px solid #e2e8f0;
   border-radius: 10px;
   width: 100%;
   max-width: 100%;
@@ -233,7 +241,7 @@
   inset: 0;
   cursor: pointer;
   border-radius: 999px;
-  background: #c9dbe0;
+  background: #cbd5e1;
   transition: 0.2s ease;
 }
 
@@ -297,16 +305,16 @@
   right: 10px;
   top: 50%;
   transform: translateY(-50%);
-  color: #1d8f62;
+  color: #16a34a;
   font-size: 0.85rem;
   font-weight: 700;
 }
 
-input,
-select,
-textarea {
+.setting-page input,
+.setting-page select,
+.setting-page textarea {
   width: 100%;
-  border: 1px solid #d5e7eb;
+  border: 1px solid #e2e8f0;
   border-radius: 9px;
   padding: 10px 11px;
   font-size: 0.95rem;
@@ -315,14 +323,14 @@ textarea {
   outline: none;
 }
 
-input:focus,
-select:focus,
-textarea:focus {
+.setting-page input:focus,
+.setting-page select:focus,
+.setting-page textarea:focus {
   border-color: #1d4ed8;
   box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.2);
 }
 
-textarea {
+.setting-page textarea {
   resize: vertical;
 }
 
@@ -355,7 +363,7 @@ textarea {
 }
 
 .btn-logout {
-  border: 1px solid #d1d5db;
+  border: 1px solid #cbd5e1;
   background: #ffffff;
   color: var(--ink-600);
 }
@@ -370,12 +378,12 @@ textarea {
 
 .ok {
   color: var(--ok);
-  background: #ebf8f1;
+  background: #f0fdf4;
 }
 
 .err {
   color: var(--err);
-  background: #fdeef0;
+  background: #fef2f2;
 }
 
 .sr-only-file {
@@ -390,7 +398,7 @@ textarea {
 .confirm-overlay {
   position: fixed;
   inset: 0;
-  background: rgba(10, 28, 35, 0.28);
+  background: rgba(15, 23, 42, 0.35);
   display: grid;
   place-items: center;
   z-index: 1000;
@@ -399,7 +407,7 @@ textarea {
 .confirm-modal {
   width: min(92vw, 420px);
   background: #fff;
-  border: 1px solid #d5e7eb;
+  border: 1px solid #e2e8f0;
   border-radius: 12px;
   padding: 18px;
 }
@@ -474,13 +482,13 @@ textarea {
 }
 
 .settings-toast.is-success {
-  background: #d1fae5;
-  border-left-color: #10b981;
+  background: #dcfce7;
+  border-left-color: #16a34a;
 }
 
 .settings-toast.is-error {
   background: #fee2e2;
-  border-left-color: #ef4444;
+  border-left-color: #dc2626;
 }
 
 .settings-toast-close {
@@ -504,4 +512,44 @@ textarea {
     opacity: 1;
     transform: translateX(0);
   }
+}
+
+/* ── GPS Button ── */
+.input-with-action {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.input-with-action input {
+  flex: 1;
+  min-width: 0;
+}
+
+.gps-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border, #e2e8f0);
+  background: var(--color-input-bg, #f8fafc);
+  color: var(--color-primary, #2563eb);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+}
+
+.gps-btn:hover:not(:disabled) {
+  background: var(--color-primary-light, #dbeafe);
+  border-color: var(--color-primary, #2563eb);
+  color: var(--blue-700, #1d4ed8);
+}
+
+.gps-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }

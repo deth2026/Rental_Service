@@ -36,14 +36,62 @@ class CouponController extends Controller
             $query->whereRaw('0 = 1');
         }
 
-        return response()->json($query->paginate(15));
+        return response()->json($query->paginate(min(max((int) $request->query('per_page', 15), 1), 500)));
+    }
+
+    private function isAdmin(Request $request): bool
+    {
+        return $request->user()?->role === 'admin';
+    }
+
+    /** Shop owners may only manage coupons of their own shop(s). */
+    private function canManageCoupon(Request $request, Coupon $coupon): bool
+    {
+        if ($this->isAdmin($request)) {
+            return true;
+        }
+        if (!$this->hasShopColumn()) {
+            return false;
+        }
+
+        return in_array((int) $coupon->shop_id, $this->getShopIdsFromUser($request), true);
+    }
+
+    /** Non-admins: force shop_id to a shop they own. */
+    private function scopePayloadToOwnShop(Request $request, array $payload): ?array
+    {
+        if (!$this->hasShopColumn()) {
+            unset($payload['shop_id']);
+            return $payload;
+        }
+        if ($this->isAdmin($request)) {
+            return $payload;
+        }
+
+        $owned = $this->getShopIdsFromUser($request);
+        if (empty($owned)) {
+            return null;
+        }
+        if (!isset($payload['shop_id']) || !in_array((int) $payload['shop_id'], $owned, true)) {
+            $payload['shop_id'] = $this->requireShopId($request) ?? $owned[0];
+        }
+
+        return $payload;
+    }
+
+    /** Admin: every coupon across all shops (the shop-scoped index returns none for admins). */
+    public function adminIndex()
+    {
+        $query = $this->hasShopColumn() ? Coupon::with('shop:id,name') : Coupon::query();
+
+        return response()->json($query->orderByDesc('id')->get());
     }
 
     public function store(Request $request)
     {
-        $payload = $this->validateCouponRequest($request);
-        if (!$this->hasShopColumn()) {
-            unset($payload['shop_id']);
+        $payload = $this->scopePayloadToOwnShop($request, $this->validateCouponRequest($request));
+        if ($payload === null) {
+            return response()->json(['message' => 'Please create your shop before adding coupons.'], 422);
         }
         $record = Coupon::create($payload);
 
@@ -57,17 +105,25 @@ class CouponController extends Controller
 
     public function update(Request $request, Coupon $coupon)
     {
-        $payload = $this->validateCouponRequest($request, $coupon);
-        if (!$this->hasShopColumn()) {
-            unset($payload['shop_id']);
+        if (!$this->canManageCoupon($request, $coupon)) {
+            return response()->json(['message' => 'Unauthorized to update this coupon.'], 403);
+        }
+
+        $payload = $this->scopePayloadToOwnShop($request, $this->validateCouponRequest($request, $coupon));
+        if ($payload === null) {
+            return response()->json(['message' => 'Unauthorized to update this coupon.'], 403);
         }
         $coupon->update($payload);
 
         return response()->json($this->hasShopColumn() ? $coupon->fresh('shop') : $coupon->fresh());
     }
 
-    public function destroy(Coupon $coupon)
+    public function destroy(Request $request, Coupon $coupon)
     {
+        if (!$this->canManageCoupon($request, $coupon)) {
+            return response()->json(['message' => 'Unauthorized to delete this coupon.'], 403);
+        }
+
         $coupon->delete();
 
         return response()->json(['message' => 'Coupon deleted successfully']);

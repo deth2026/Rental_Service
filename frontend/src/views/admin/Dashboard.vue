@@ -1,10 +1,15 @@
 <script setup>
+import { API_ORIGIN } from '@/services/apiBase'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useAdminStore } from '../../stores/adminStore.js'
 import { useToast } from '../../composables/useToast.js'
 import userService from '../../services/userService.js'
 import CountUp from '../../components/CountUp.vue'
+import { useNotifications } from '../../composables/useNotifications'
+
+const { t } = useI18n()
 
 const toast = useToast()
 const router = useRouter()
@@ -31,17 +36,17 @@ const money0 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'US
 
 // Optimized stats computation (Direct access, no spread if possible)
 const stats = computed(() => {
-  const t = admin.totals
+  const totals = admin.totals
   const tr = admin.trends
   const fmtNumber = admin.formatted.fmtNumber
   const fmtMoney = admin.formatted.fmtMoneyCompact
 
   return [
-    { key: 'users', label: 'TOTAL USERS', raw: t.totalUsers, formatter: fmtNumber, trend: tr.users, icon: 'fa-solid fa-users', tint: 'tint-blue', to: '/admin/users' },
-    { key: 'shops', label: 'TOTAL SHOPS', raw: t.totalShops, formatter: fmtNumber, trend: tr.shops, icon: 'fa-regular fa-building', tint: 'tint-purple', to: '/admin/shops' },
-    { key: 'vehicles', label: 'TOTAL VEHICLES', raw: t.totalVehicles, formatter: fmtNumber, trend: tr.vehicles, icon: 'fa-solid fa-motorcycle', tint: 'tint-orange', to: '/admin/vehicles' },
-    { key: 'bookings', label: 'TOTAL BOOKINGS', raw: t.totalBookings, formatter: fmtNumber, trend: tr.bookings, icon: 'fa-regular fa-calendar-check', tint: 'tint-green', to: '/admin/bookings' },
-    { key: 'revenue', label: 'TOTAL REVENUE', raw: admin.paymentTotal, formatter: fmtMoney, trend: tr.revenue, icon: 'fa-solid fa-sack-dollar', tint: 'tint-cyan', to: '/admin/reports' }
+    { key: 'users', label: t('totalUsers').toUpperCase(), raw: totals.totalUsers, formatter: fmtNumber, trend: tr.users, icon: 'fa-solid fa-users', tint: 'tint-blue', to: '/admin/users' },
+    { key: 'shops', label: t('totalShops').toUpperCase(), raw: totals.totalShops, formatter: fmtNumber, trend: tr.shops, icon: 'fa-regular fa-building', tint: 'tint-purple', to: '/admin/shops' },
+    { key: 'vehicles', label: t('totalVehicles').toUpperCase(), raw: totals.totalVehicles, formatter: fmtNumber, trend: tr.vehicles, icon: 'fa-solid fa-motorcycle', tint: 'tint-orange', to: '/admin/vehicles' },
+    { key: 'bookings', label: t('totalBookings').toUpperCase(), raw: totals.totalBookings, formatter: fmtNumber, trend: tr.bookings, icon: 'fa-regular fa-calendar-check', tint: 'tint-green', to: '/admin/bookings' },
+    { key: 'revenue', label: t('totalRevenue').toUpperCase(), raw: admin.paymentTotal, formatter: fmtMoney, trend: tr.revenue, icon: 'fa-solid fa-sack-dollar', tint: 'tint-cyan', to: '/admin/reports' }
   ]
 })
 
@@ -60,13 +65,16 @@ const buildFallbackRevenueDays = () => {
   return days
 }
 
-const commissionRate = computed(() => Number(admin.state?.commission_rate || 0.15))
+// Estimated platform commission. There is no commission field in the API yet,
+// so this is a clearly-labelled estimate used for the chart only.
+const COMMISSION_RATE = 0.15
+const commissionPct = Math.round(COMMISSION_RATE * 100)
 const revenueDailySeries = computed(() => {
   const raw = getArr(admin.bookingGrossByDay)
   const points = raw.length ? raw : buildFallbackRevenueDays()
   return points.map((point) => {
     const earnings = Number(point.value || 0)
-    const commission = Math.round(earnings * commissionRate.value)
+    const commission = Math.round(earnings * COMMISSION_RATE)
     return {
       key: point.key,
       label: point.label,
@@ -150,7 +158,7 @@ const resolveShopImageUrl = (value) => {
     if (/^(https?:\/\/|data:|blob:)/i.test(image)) return image
     const normalized = image.replace(/\\/g, '/').replace(/^\/+/, '')
     if (normalized.startsWith('storage/')) return `/${normalized}`
-    return `/storage/${normalized.replace(/^storage\//, '')}`
+    return `${API_ORIGIN}/storage/${normalized.replace(/^storage\//, '')}`
   }
 }
 
@@ -201,7 +209,28 @@ const onReactivate = async (shop) => {
   }
 }
 
+// ─── "Needs your attention": real counts, each with one button that goes straight to the work ───
+const { unreadCount } = useNotifications()
+const attentionItems = computed(() => {
+  const shops = getArr(admin.state.shops)
+  const users = getArr(admin.state.users)
+  const bookings = getArr(admin.state.bookings)
+  const pendingShops = shops.filter((s) => ['inactive', 'pending'].includes(String(s.status || '').trim().toLowerCase())).length
+  const unverifiedUsers = users.filter((u) => !u.is_verified && !u.is_blocked).length
+  const pendingBookings = bookings.filter((b) => String(b.status || 'pending').trim().toLowerCase() === 'pending').length
+  const unread = Number(unreadCount.value || 0)
+  return [
+    { key: 'shops', count: pendingShops, icon: 'fa-solid fa-store', tint: 'tint-orange', title: t('adminGuide.shopsTitle'), desc: t('adminGuide.shopsDesc'), action: t('adminGuide.shopsAction'), to: { path: '/admin/shops', query: { tab: 'inactive' } } },
+    { key: 'users', count: unverifiedUsers, icon: 'fa-solid fa-user-check', tint: 'tint-blue', title: t('adminGuide.usersTitle'), desc: t('adminGuide.usersDesc'), action: t('adminGuide.usersAction'), to: { path: '/admin/users', query: { status: 'unverified' } } },
+    { key: 'bookings', count: pendingBookings, icon: 'fa-regular fa-calendar', tint: 'tint-green', title: t('adminGuide.bookingsTitle'), desc: t('adminGuide.bookingsDesc'), action: t('adminGuide.bookingsAction'), to: { path: '/admin/bookings', query: { status: 'pending' } } },
+    { key: 'notifications', count: unread, icon: 'fa-regular fa-bell', tint: 'tint-purple', title: t('adminGuide.notificationsTitle'), desc: t('adminGuide.notificationsDesc'), action: t('adminGuide.notificationsAction'), to: { path: '/admin/notifications' } }
+  ]
+})
+const attentionOpen = computed(() => attentionItems.value.filter((item) => item.count > 0))
+const openAttention = (item) => router.push(item.to)
+
 const openStat = (c) => c.to && router.push(c.to)
+const retryLoad = () => admin.load({ force: true }).then(triggerAnimation).catch(() => {})
 const openShops = () => router.push('/admin/shops')
 const addNewShop = () => router.push('/admin/shops?create=1')
 
@@ -302,16 +331,51 @@ watch(
   <section class="admin-page" :class="{ 'hide-status-overlay': isAdmin }">
     <header class="page-head">
       <div>
-        <h1 class="page-title">Admin Dashboard Overview</h1>
-        <p class="page-subtitle">Welcome back, {{ adminName }}. Real-time platform performance monitoring.</p>
+        <h1 class="page-title">{{ t('adminDashboard') }}</h1>
+        <p class="page-subtitle">{{ t('welcomeBack', { name: adminName }) }}. {{ t('adminDashboardDesc') }}</p>
       </div>
     </header>
 
+    <div v-if="admin.loadError" class="admin-state-banner" role="alert">
+      <span>{{ t('adminPanel.common.loadFailed', { error: admin.loadError }) }}</span>
+      <button type="button" class="btn btn-ghost" :disabled="admin.isLoading" @click="retryLoad">{{ t('adminPanel.common.retry') }}</button>
+    </div>
+
+    <section class="card attention-card" aria-labelledby="attention-title">
+      <div class="card-head">
+        <div>
+          <h2 id="attention-title" class="card-title">{{ t('adminGuide.title') }}</h2>
+          <p class="card-subtitle">{{ t('adminGuide.subtitle') }}</p>
+        </div>
+      </div>
+      <div v-if="admin.isLoading && !admin.hasLoaded" class="admin-state-loading">{{ t('adminPanel.common.loading') }}</div>
+      <div v-else-if="attentionOpen.length === 0" class="attention-clear" role="status">
+        <span class="attention-clear-icon" aria-hidden="true"><i class="fa-solid fa-check"></i></span>
+        <div>
+          <strong>{{ t('adminGuide.allClearTitle') }}</strong>
+          <span>{{ t('adminGuide.allClearDesc') }}</span>
+        </div>
+      </div>
+      <div v-else class="attention-grid">
+        <article v-for="item in attentionOpen" :key="item.key" class="attention-item">
+          <div class="attention-top">
+            <span class="stat-icon" :class="item.tint" aria-hidden="true"><i :class="item.icon"></i></span>
+            <span class="attention-count">{{ admin.formatted.fmtNumber(item.count) }}</span>
+          </div>
+          <h3 class="attention-title">{{ item.title }}</h3>
+          <p class="attention-desc">{{ item.desc }}</p>
+          <button type="button" class="btn btn-primary attention-btn" @click="openAttention(item)">
+            {{ item.action }} <i class="fa-solid fa-arrow-right" aria-hidden="true"></i>
+          </button>
+        </article>
+      </div>
+    </section>
+
     <div class="stat-grid">
-      <article v-for="card in stats" :key="card.key" class="stat-card" role="button" tabindex="0" @click="openStat(card)">
+      <article v-for="card in stats" :key="card.key" class="stat-card" role="button" tabindex="0" @click="openStat(card)" @keydown.enter="openStat(card)">
         <div class="stat-top">
           <div class="stat-icon" :class="card.tint" aria-hidden="true"><i :class="card.icon"></i></div>
-          <div class="stat-trend" :class="card.trend >= 0 ? 'trend-up' : 'trend-down'">
+          <div v-if="admin.hasTrend(card.key)" class="stat-trend" :class="card.trend >= 0 ? 'trend-up' : 'trend-down'" :title="t('adminPanel.dashboard.trendHint')">
             <span>{{ card.trend >= 0 ? '+' : '' }}{{ card.trend }}%</span>
           </div>
         </div>
@@ -323,22 +387,22 @@ watch(
     <section class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">Recent Shop Registrations</h2>
-          <p class="card-subtitle">Monitoring latest pending and verified shops</p>
+          <h2 class="card-title">{{ t('recentShops') }}</h2>
+          <p class="card-subtitle">{{ t('adminDashboardDesc') }}</p>
         </div>
-        <button type="button" class="btn btn-ghost" @click="openShops">View All</button>
+        <button type="button" class="btn btn-ghost" @click="openShops">{{ t('viewAll') }}</button>
       </div>
 
       <div class="table-wrap">
         <table class="data-table">
           <thead>
             <tr>
-              <th>SHOP NAME</th>
-              <th>OWNER</th>
-              <th>LOCATION</th>
-              <th class="num">FLEET SIZE</th>
-              <th>STATUS</th>
-              <th class="actions">ACTIONS</th>
+              <th>{{ t('shopName').toUpperCase() }}</th>
+              <th>{{ t('shopOwner').toUpperCase() }}</th>
+              <th>{{ t('shopLocation').toUpperCase() }}</th>
+              <th class="num">{{ t('totalVehicles').toUpperCase() }}</th>
+              <th>{{ t('status').toUpperCase() }}</th>
+              <th class="actions">{{ t('actions').toUpperCase() }}</th>
             </tr>
           </thead>
           <tbody v-if="admin.recentShops.length">
@@ -356,12 +420,12 @@ watch(
               <td>{{ ownerName(shop) }}</td>
               <td class="muted">{{ shopLocation(shop) }}</td>
               <td class="num">
-                <strong>{{ fleetCountMap[String(shop.id)] || shop.fleet_size || 0 }}</strong> <span class="muted">VEHICLES</span>
+                <strong>{{ fleetCountMap[String(shop.id)] || shop.fleet_size || 0 }}</strong> <span class="muted">{{ t('vehicles').toUpperCase() }}</span>
               </td>
               <td><span :class="statusBadgeClass(shop.status)">{{ statusLabel(shop.status) }}</span></td>
               <td class="actions">
-                <button type="button" class="icon-action" title="View" @click="openView(shop)"><i class="fa-regular fa-eye"></i></button>
-                <button type="button" class="icon-action" title="Edit" :disabled="statusUpdatingShopId === shop.id || editSaving" @click="openEdit(shop)"><i class="fa-regular fa-pen-to-square"></i></button>
+                <button type="button" class="icon-action" :title="t('view')" :aria-label="t('view')" @click="openView(shop)"><i class="fa-regular fa-eye" aria-hidden="true"></i></button>
+                <button type="button" class="icon-action" :title="t('edit')" :aria-label="t('edit')" :disabled="statusUpdatingShopId === shop.id || editSaving" @click="openEdit(shop)"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></button>
                 <button v-if="statusLabel(shop.status) === 'PENDING'" type="button" class="btn btn-soft" :disabled="statusUpdatingShopId === shop.id || editSaving" @click="onVerify(shop)">
                   {{ statusUpdatingShopId === shop.id ? 'Verifying...' : 'Verify' }}
                 </button>
@@ -372,8 +436,11 @@ watch(
               </td>
             </tr>
           </tbody>
+          <tbody v-else-if="admin.isLoading">
+            <tr><td colspan="6" class="admin-state-loading">{{ t('adminPanel.common.loading') }}</td></tr>
+          </tbody>
           <tbody v-else>
-            <tr><td colspan="6" style="text-align:center; padding: 30px; color: var(--mp-muted);">No shops registered yet.</td></tr>
+            <tr><td colspan="6" class="table-empty">{{ $t('noBranches') }}</td></tr>
           </tbody>
         </table>
       </div>
@@ -382,8 +449,8 @@ watch(
     <section class="grid-2">
       <section class="card">
         <div class="card-head">
-          <h2 class="card-title">Revenue Overview</h2>
-          <div class="card-chip">Last 7 Days</div>
+          <h2 class="card-title">{{ t('revenueOverview') }}</h2>
+          <div class="card-chip">{{ t('last7Days') }}</div>
         </div>
         <svg class="daily-revenue-chart" viewBox="0 0 740 300" @mouseleave="hideRevenueTooltip">
           <line
@@ -440,20 +507,20 @@ watch(
           <g v-if="revenueTooltipData" class="daily-tooltip">
             <rect :x="revenueTooltipData.x" :y="revenueTooltipData.y" :width="revenueTooltipData.width" :height="revenueTooltipData.height" rx="11" />
             <text :x="revenueTooltipData.x + 12" :y="revenueTooltipData.y + 20" class="daily-tooltip-title">{{ revenueTooltipData.row.label }}</text>
-            <text :x="revenueTooltipData.x + 12" :y="revenueTooltipData.y + 44" class="daily-tooltip-net">Net Payout : {{ money0.format(revenueTooltipData.row.net) }}</text>
-            <text :x="revenueTooltipData.x + 12" :y="revenueTooltipData.y + 67" class="daily-tooltip-commission">Platform Commission : {{ money0.format(revenueTooltipData.row.commission) }}</text>
-            <text :x="revenueTooltipData.x + 12" :y="revenueTooltipData.y + 90" class="daily-tooltip-earnings">Total Earnings : {{ money0.format(revenueTooltipData.row.earnings) }}</text>
+            <text :x="revenueTooltipData.x + 12" :y="revenueTooltipData.y + 44" class="daily-tooltip-net">{{ t('adminPanel.dashboard.netPayout') }}: {{ money0.format(revenueTooltipData.row.net) }}</text>
+            <text :x="revenueTooltipData.x + 12" :y="revenueTooltipData.y + 67" class="daily-tooltip-commission">{{ t('adminPanel.dashboard.commissionEst', { pct: commissionPct }) }}: {{ money0.format(revenueTooltipData.row.commission) }}</text>
+            <text :x="revenueTooltipData.x + 12" :y="revenueTooltipData.y + 90" class="daily-tooltip-earnings">{{ t('adminPanel.dashboard.grossRevenue') }}: {{ money0.format(revenueTooltipData.row.earnings) }}</text>
           </g>
         </svg>
         <div class="daily-legend">
-          <span class="daily-legend-item"><i class="dot earnings"></i>Total Earnings</span>
-          <span class="daily-legend-item"><i class="dot commission"></i>Platform Commission</span>
-          <span class="daily-legend-item"><i class="dot net"></i>Net Payout</span>
+          <span class="daily-legend-item"><i class="dot earnings"></i>{{ t('adminPanel.dashboard.grossRevenue') }}</span>
+          <span class="daily-legend-item"><i class="dot commission"></i>{{ t('adminPanel.dashboard.commissionEst', { pct: commissionPct }) }}</span>
+          <span class="daily-legend-item"><i class="dot net"></i>{{ t('adminPanel.dashboard.netPayout') }}</span>
         </div>
       </section>
 
       <section class="card">
-        <div class="card-head"><h2 class="card-title">Popular Fleet Types</h2></div>
+        <div class="card-head">          <h2 class="card-title">{{ t('fleetTypes') }}</h2></div>
         <div class="fleet-list">
           <div v-for="item in fleetTypes" :key="item.key" class="fleet-row">
             <div class="fleet-left">
@@ -473,20 +540,20 @@ watch(
     <div v-if="showView" class="modal-backdrop" role="dialog" aria-modal="true" @click.self="closeView">
       <div class="modal">
         <div class="modal-head">
-          <div><div class="modal-title">{{ selectedShop?.name }}</div><div class="modal-sub">Read-only view</div></div>
-          <button type="button" class="icon-action" @click="closeView"><i class="fa-solid fa-xmark"></i></button>
+          <div><div class="modal-title">{{ selectedShop?.name }}</div><div class="modal-sub">{{ $t('readOnlyView') }}</div></div>
+          <button type="button" class="icon-action" :title="t('adminPanel.common.close')" :aria-label="t('adminPanel.common.close')" @click="closeView"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
         <div class="modal-body">
           <div class="form-grid">
-            <label class="field"><span class="field-label">ID</span><input :value="selectedShop?.id" readonly /></label>
-            <label class="field"><span class="field-label">Name</span><input :value="selectedShop?.name" readonly /></label>
-            <label class="field"><span class="field-label">Owner</span><input :value="ownerName(selectedShop)" readonly /></label>
-            <label class="field"><span class="field-label">Location</span><input :value="shopLocation(selectedShop)" readonly /></label>
-            <label class="field"><span class="field-label">Status</span><input :value="statusLabel(selectedShop?.status)" readonly /></label>
-            <label class="field span-2"><span class="field-label">Fleet Size</span><input :value="fleetCountMap[String(selectedShop?.id)] || selectedShop?.fleet_size || 0" readonly /></label>
+            <label class="field"><span class="field-label">{{ $t('id') }}</span><input :value="selectedShop?.id" readonly /></label>
+            <label class="field"><span class="field-label">{{ $t('name') }}</span><input :value="selectedShop?.name" readonly /></label>
+            <label class="field"><span class="field-label">{{ $t('owner') }}</span><input :value="ownerName(selectedShop)" readonly /></label>
+            <label class="field"><span class="field-label">{{ $t('shopLocation') }}</span><input :value="shopLocation(selectedShop)" readonly /></label>
+            <label class="field"><span class="field-label">{{ $t('status') }}</span><input :value="statusLabel(selectedShop?.status)" readonly /></label>
+            <label class="field span-2"><span class="field-label">{{ $t('fleetSize') }}</span><input :value="fleetCountMap[String(selectedShop?.id)] || selectedShop?.fleet_size || 0" readonly /></label>
           </div>
         </div>
-        <div class="modal-actions"><button type="button" class="btn btn-primary" @click="closeView">Close</button></div>
+        <div class="modal-actions"><button type="button" class="btn btn-primary" @click="closeView">{{ $t('close') }}</button></div>
       </div>
     </div>
 
@@ -494,22 +561,22 @@ watch(
     <div v-if="showEdit" class="modal-backdrop" role="dialog" aria-modal="true">
       <div class="modal">
         <div class="modal-head">
-          <div><div class="modal-title">Edit Shop</div><div class="modal-sub">Update shop information.</div></div>
-          <button type="button" class="icon-action" @click="closeEdit"><i class="fa-solid fa-xmark"></i></button>
+          <div><div class="modal-title">{{ $t('editShop') }}</div><div class="modal-sub">{{ $t('updateShopInformation') }}</div></div>
+          <button type="button" class="icon-action" :title="t('adminPanel.common.close')" :aria-label="t('adminPanel.common.close')" @click="closeEdit"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
         <div class="modal-body form-grid">
-          <label class="field"><span class="field-label">Shop ID</span><input v-model="editForm.id" readonly /></label>
-          <label class="field"><span class="field-label">Name *</span><input v-model="editForm.name" type="text" /></label>
-          <label class="field"><span class="field-label">Location</span><input v-model="editForm.location" type="text" /></label>
+          <label class="field"><span class="field-label">{{ $t('shopId') }}</span><input v-model="editForm.id" readonly /></label>
+          <label class="field"><span class="field-label">{{ $t('name2') }}</span><input v-model="editForm.name" type="text" /></label>
+          <label class="field"><span class="field-label">{{ $t('shopLocation') }}</span><input v-model="editForm.location" type="text" /></label>
           <label class="field">
-            <span class="field-label">Status</span>
+            <span class="field-label">{{ $t('status') }}</span>
             <select v-model="editForm.status">
-              <option value="inactive">Pending</option>
-              <option value="active">Active</option>
+              <option value="inactive">{{ $t('pending') }}</option>
+              <option value="active">{{ $t('active') }}</option>
             </select>
           </label>
           <label class="field span-2">
-            <span class="field-label">Shop Image</span>
+            <span class="field-label">{{ $t('shopImage') }}</span>
             <input type="file" accept="image/*" @change="onEditImageChange" />
             <div v-if="editImagePreview || shopImage(editForm)" class="image-preview">
               <img :src="editImagePreview || shopImage(editForm)" alt="Shop preview" />
@@ -517,7 +584,7 @@ watch(
           </label>
         </div>
         <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" :disabled="editSaving" @click="closeEdit">Cancel</button>
+          <button type="button" class="btn btn-ghost" :disabled="editSaving" @click="closeEdit">{{ $t('cancel') }}</button>
           <button type="button" class="btn btn-primary" :disabled="editSaving" @click="submitEdit">
             {{ editSaving ? 'Saving...' : 'Save Changes' }}
           </button>
@@ -546,13 +613,13 @@ watch(
 }
 
 .daily-axis-label {
-  font-size: 11px;
+  font-size: 9px;
   font-weight: 600;
-  fill: #6b7f98;
+  fill: #64748b;
 }
 
 .daily-axis-label.x {
-  font-size: 12px;
+  font-size: 10px;
 }
 
 .daily-bar {
@@ -561,15 +628,15 @@ watch(
 }
 
 .daily-bar.earnings {
-  fill: #1f7bff;
+  fill: #2563eb;
 }
 
 .daily-bar.commission {
-  fill: #f97316;
+  fill: #d97706;
 }
 
 .daily-bar.net {
-  fill: #2bc96b;
+  fill: #16a34a;
 }
 
 .daily-tooltip {
@@ -586,25 +653,25 @@ watch(
 
 .daily-tooltip-title {
   fill: #e2e8f0;
-  font-size: 12.5px;
+  font-size: 10px;
   font-weight: 700;
 }
 
 .daily-tooltip-net {
-  fill: #22c55e;
-  font-size: 12px;
+  fill: #16a34a;
+  font-size: 9px;
   font-weight: 700;
 }
 
 .daily-tooltip-commission {
-  fill: #f97316;
-  font-size: 12px;
+  fill: #d97706;
+  font-size: 9px;
   font-weight: 700;
 }
 
 .daily-tooltip-earnings {
-  fill: #3b82f6;
-  font-size: 12px;
+  fill: #2563eb;
+  font-size: 9px;
   font-weight: 700;
 }
 
@@ -619,32 +686,32 @@ watch(
 .daily-legend-item {
   display: inline-flex;
   align-items: center;
-  gap: .35rem;
-  font-size: .78rem;
+  gap: .3rem;
+  font-size: .68rem;
   font-weight: 700;
-  color: #43607f;
-  background: #eef4ff;
+  color: #475569;
+  background: #eff6ff;
   border-radius: 999px;
-  padding: .3rem .62rem;
+  padding: .2rem .5rem;
 }
 
 .daily-legend .dot {
-  width: 9px;
-  height: 9px;
+  width: 7px;
+  height: 7px;
   border-radius: 999px;
   display: inline-block;
 }
 
 .daily-legend .dot.earnings {
-  background: #1f7bff;
+  background: #2563eb;
 }
 
 .daily-legend .dot.commission {
-  background: #f97316;
+  background: #d97706;
 }
 
 .daily-legend .dot.net {
-  background: #2bc96b;
+  background: #16a34a;
 }
 
 @keyframes daily-bar-grow {

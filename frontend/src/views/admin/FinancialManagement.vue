@@ -1,18 +1,21 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
-import { useAdminStore } from '../../stores/adminStore.js'
+import { useI18n } from 'vue-i18n'
+import { useAdminStore, isRevenueBooking } from '../../stores/adminStore.js'
 import CountUp from '../../components/CountUp.vue'
+import ConfirmModal from '../../components/ConfirmModal.vue'
 
 const admin = useAdminStore()
+const { t } = useI18n()
 
 const STORAGE_KEY = 'chong_choul_payouts_v1'
 const LAST_PAYOUT_KEY = 'chong_choul_last_payout_date'
 const CATEGORY_ALL = 'all'
 const CATEGORY_ORDER = ['MOTORBIKE', 'CAR', 'BICYCLE', 'OTHER']
 const CATEGORY_META = {
-  MOTORBIKE: { label: 'Motorbike Rental', color: '#1f7bff' },
-  CAR: { label: 'Car Rental', color: '#1da1f2' },
-  BICYCLE: { label: 'Bicycle', color: '#2bc96b' },
+  MOTORBIKE: { label: 'Motorbike Rental', color: '#2563eb' },
+  CAR: { label: 'Car Rental', color: '#0ea5e9' },
+  BICYCLE: { label: 'Bicycle', color: '#16a34a' },
   OTHER: { label: 'Other', color: '#94a3b8' },
 }
 const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
@@ -20,7 +23,9 @@ const money0 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'US
 const money2 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 const state = ref({ processed_keys: [] })
-const isProcessingAll = ref(false)
+const lastPayoutDate = ref('—')
+const confirmPayoutOpen = ref(false)
+const pendingPayoutRow = ref(null)
 const page = ref(1)
 const perPage = 8
 const periodMode = ref('day')
@@ -60,9 +65,10 @@ const toMonthKey = (date) => {
 
 const normalizeCategory = (type) => {
   const value = String(type || '').toLowerCase()
+  if (value.includes('motor') || value.includes('moto') || value.includes('scooter')) return 'MOTORBIKE'
   if (value.includes('bicycle') || value.includes('cycle')) return 'BICYCLE'
   if (value.includes('car')) return 'CAR'
-  if (value.includes('motor') || value.includes('bike')) return 'MOTORBIKE'
+  if (value.includes('bike')) return 'MOTORBIKE'
   return 'OTHER'
 }
 
@@ -74,6 +80,7 @@ const categoryLabel = (key) => {
 const categoryColor = (key) => CATEGORY_META[key]?.color || '#94a3b8'
 
 const loadLocal = () => {
+  lastPayoutDate.value = localStorage.getItem(LAST_PAYOUT_KEY) || '—'
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) {
@@ -93,12 +100,6 @@ const persistLocal = () => {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state.value))
 }
 
-const lastPayoutDate = computed(() => {
-  const stored = localStorage.getItem(LAST_PAYOUT_KEY)
-  if (stored) return stored
-  return 'Oct 15, 2024'
-})
-
 const periodKey = computed(() => {
   const now = new Date()
   return periodMode.value === 'month' ? toMonthKey(now) : toDateKey(now)
@@ -107,11 +108,22 @@ const periodKey = computed(() => {
 const processedSet = computed(() => new Set(state.value.processed_keys || []))
 const processedScopeKey = (shopId) => `${periodMode.value}:${periodKey.value}:${shopId}`
 
-const shopsById = computed(() => {
+const vehiclesById = computed(() => {
   const map = new Map()
-  ;(admin.state.shops || []).forEach((shop) => map.set(String(shop.id), shop))
+  ;(admin.state.vehicles || []).forEach((vehicle) => map.set(String(vehicle.id), vehicle))
   return map
 })
+
+// Category comes from the booked vehicle's type (shops have no category field).
+const bookingVehicleType = (booking) => {
+  const vehicle = booking?.vehicle || vehiclesById.value.get(String(booking?.vehicle_id || ''))
+  return vehicle?.type || vehicle?.vehicle_type || booking?.vehicle_type || ''
+}
+
+const bookingCategory = (booking) => normalizeCategory(bookingVehicleType(booking))
+
+// Revenue-counting bookings only (paid / confirmed / completed).
+const revenueBookings = computed(() => (admin.state.bookings || []).filter(isRevenueBooking))
 
 const isBookingInSelectedPeriod = (booking) => {
   const d = toDate(booking?.start_date || booking?.created_at || booking?.booking_date || booking?.date)
@@ -126,19 +138,40 @@ const allPayoutRows = computed(() => {
   const byShop = new Map()
   const bookingsCount = new Map()
 
-  ;(admin.state.bookings || []).forEach((booking) => {
+  // Per shop: amount per vehicle category, used to pick the shop's main category.
+  const categoryAmounts = new Map()
+  const addCategory = (shopId, category, amount) => {
+    if (!categoryAmounts.has(shopId)) categoryAmounts.set(shopId, new Map())
+    const m = categoryAmounts.get(shopId)
+    m.set(category, (m.get(category) || 0) + amount)
+  }
+
+  revenueBookings.value.forEach((booking) => {
     if (!isBookingInSelectedPeriod(booking)) return
     const shopId = String(booking.shop_id || booking.shop?.id || '')
     if (!shopId) return
-    byShop.set(shopId, (byShop.get(shopId) || 0) + toAmount(booking))
+    const amount = toAmount(booking)
+    byShop.set(shopId, (byShop.get(shopId) || 0) + amount)
     bookingsCount.set(shopId, (bookingsCount.get(shopId) || 0) + 1)
+    addCategory(shopId, bookingCategory(booking), amount || 1)
   })
+  // Shops without bookings in the period fall back to their fleet composition.
+  ;(admin.state.vehicles || []).forEach((vehicle) => {
+    const shopId = String(vehicle.shop_id || vehicle.shop?.id || '')
+    if (!shopId || bookingsCount.has(shopId)) return
+    addCategory(shopId, normalizeCategory(vehicle.type || vehicle.vehicle_type), 1)
+  })
+  const mainCategory = (shopId) => {
+    const m = categoryAmounts.get(shopId)
+    if (!m || !m.size) return 'OTHER'
+    return [...m.entries()].sort((a, b) => b[1] - a[1])[0][0]
+  }
 
   return (admin.state.shops || [])
     .map((shop) => {
       const gross = Number(byShop.get(String(shop.id)) || 0)
       const commission = gross * commissionRate
-      const category = normalizeCategory(shop?.vehicle_type || shop?.category)
+      const category = mainCategory(String(shop.id))
       return {
         id: shop.id,
         name: shop.name,
@@ -171,6 +204,36 @@ const summary = computed(() => ({
   pendingAmount: payableRows.value.reduce((sum, row) => sum + row.payout, 0),
   shopsToPay: payableRows.value.length,
 }))
+
+// Period-based income/expense aggregates for the summary bar
+const commissionRate = computed(() => Number(admin.state.commission_rate || 0.15))
+
+const periodCommission = computed(() => {
+  let total = 0
+  revenueBookings.value.forEach((booking) => {
+    if (!isBookingInSelectedPeriod(booking)) return
+    total += toAmount(booking) * commissionRate.value
+  })
+  return total
+})
+
+const periodNetPayout = computed(() => {
+  let total = 0
+  revenueBookings.value.forEach((booking) => {
+    if (!isBookingInSelectedPeriod(booking)) return
+    total += toAmount(booking) * (1 - commissionRate.value)
+  })
+  return total
+})
+
+const periodGrossRevenue = computed(() => {
+  let total = 0
+  revenueBookings.value.forEach((booking) => {
+    if (!isBookingInSelectedPeriod(booking)) return
+    total += toAmount(booking)
+  })
+  return total
+})
 
 const totalPages = computed(() => Math.max(1, Math.ceil(payoutRows.value.length / perPage)))
 const pagedRows = computed(() => {
@@ -220,29 +283,14 @@ const categorySummaryCards = computed(() => {
   return [makeCard(CATEGORY_ALL), ...CATEGORY_ORDER.filter((key) => categoryOptions.value.includes(key)).map(makeCard)]
 })
 
-const bookingCategory = (booking) => {
-  const shop = shopsById.value.get(String(booking.shop_id || booking.shop?.id || booking.shopId || ''))
-  return normalizeCategory(
-    shop?.vehicle_type ||
-    shop?.category ||
-    booking.vehicle_type ||
-    booking.category ||
-    booking.type ||
-    booking.name ||
-    ''
-  )
-}
-
 const filteredBookings = computed(() => {
-  const rows = admin.state.bookings || []
+  const rows = revenueBookings.value
   return rows.filter((booking) => {
     const category = bookingCategory(booking)
     if (selectedCategory.value === CATEGORY_ALL) return true
     return category === selectedCategory.value
   })
 })
-
-const commissionRate = computed(() => Number(admin.state.commission_rate || 0.15))
 
 const trendSeries = computed(() => {
   const buckets = []
@@ -396,11 +444,13 @@ const statusItems = computed(() => {
   const ready = rows.filter((row) => row.gross > 0 && !row.processed).length
   const review = rows.filter((row) => row.processed).length
   const hold = rows.filter((row) => row.gross <= 0).length
-  const total = Math.max(1, ready + review + hold)
+  const sum = ready + review + hold
+  const total = Math.max(1, sum)
+  const holdPct = sum ? Math.max(0, 100 - Math.round((ready / total) * 100) - Math.round((review / total) * 100)) : 0
   return [
-    { key: 'ready', label: 'Ready', count: ready, percentage: Math.round((ready / total) * 100), color: '#22c55e' },
-    { key: 'review', label: 'Processed', count: review, percentage: Math.round((review / total) * 100), color: '#f97316' },
-    { key: 'hold', label: 'No Earnings', count: hold, percentage: Math.max(0, 100 - Math.round((ready / total) * 100) - Math.round((review / total) * 100)), color: '#ef4444' },
+    { key: 'ready', label: t('adminPanel.finance.statusReady'), count: ready, percentage: Math.round((ready / total) * 100), color: '#16a34a' },
+    { key: 'review', label: t('adminPanel.finance.markedPaid'), count: review, percentage: Math.round((review / total) * 100), color: '#d97706' },
+    { key: 'hold', label: t('adminPanel.finance.noEarnings'), count: hold, percentage: holdPct, color: '#94a3b8' },
   ]
 })
 
@@ -449,27 +499,110 @@ const initials = (name) => {
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
   return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase()
 }
+const formatDateLabel = () => {
+  const now = new Date()
+  const dateStr = now.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
+  return dateStr
+}
+
+const safeCSV = (value) => {
+  const str = String(value ?? '')
+  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+    return `"${str.replace(/"/g, '""')}"`
+  }
+  return str
+}
+
+const exportCSV = () => {
+  const periodLabel = periodMode.value === 'month' ? 'Monthly' : periodMode.value === 'all' ? 'All Time' : 'Daily'
+  const dateLabel = formatDateLabel()
+  const rows = []
+
+  // ── Header ──
+  rows.push(`"Chong Choul — Income & Expense Report (${periodLabel})"`)
+  rows.push(`"Generated: ${dateLabel}"`)
+  rows.push(`"Category filter: ${selectedCategoryLabel.value}"`)
+  rows.push('')
+
+  // ── Summary ──
+  rows.push('SUMMARY')
+  rows.push(`Platform Income (Commission),${Number(periodCommission.value).toFixed(2)}`)
+  rows.push(`Shop Payouts (Net),${Number(periodNetPayout.value).toFixed(2)}`)
+  rows.push(`Total Revenue (Gross),${Number(periodGrossRevenue.value).toFixed(2)}`)
+  rows.push(`Pending Payout Amount,${Number(summary.value.pendingAmount).toFixed(2)}`)
+  rows.push(`Shops to Pay,${summary.value.shopsToPay}`)
+  rows.push('')
+
+  // ── Daily / Period Trend ──
+  if (trendSeries.value.length) {
+    rows.push('TREND BREAKDOWN')
+    rows.push('Period,Total Earnings,Platform Commission,Net Payout')
+    trendSeries.value.forEach((b) => {
+      rows.push(`${safeCSV(b.label)},${Number(b.earnings).toFixed(2)},${Number(b.commission).toFixed(2)},${Number(b.net).toFixed(2)}`)
+    })
+    rows.push('')
+  }
+
+  // ── Per-Shop Breakdown ──
+  const allRows = allPayoutRows.value
+  rows.push('SHOP BREAKDOWN')
+  rows.push('Shop Name,Category,Total Earnings,Platform Commission,Net Payout,Bookings,Status')
+  allRows.forEach((r) => {
+    rows.push(`${safeCSV(r.name)},${safeCSV(r.category)},${Number(r.gross).toFixed(2)},${Number(r.commission).toFixed(2)},${Number(r.payout).toFixed(2)},${r.bookingsCount},${r.processed ? 'Marked paid' : r.gross > 0 ? 'Pending' : 'No Earnings'}`)
+  })
+  rows.push('')
+
+  // ── Totals ──
+  const totalGross = allRows.reduce((s, r) => s + Number(r.gross), 0)
+  const totalCommission = allRows.reduce((s, r) => s + Number(r.commission), 0)
+  const totalNet = allRows.reduce((s, r) => s + Number(r.payout), 0)
+  const totalBookings = allRows.reduce((s, r) => s + r.bookingsCount, 0)
+  rows.push(`TOTALS,,${totalGross.toFixed(2)},${totalCommission.toFixed(2)},${totalNet.toFixed(2)},${totalBookings},`)
+
+  const csvContent = rows.join('\n')
+  // BOM so Excel opens UTF-8 (Khmer shop names) correctly.
+  const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  const filename = `chong-choul-report-${periodMode.value}-${new Date().toISOString().slice(0, 10)}.csv`
+  link.setAttribute('download', filename)
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
+}
+
 const processShop = (shopId) => {
   const key = processedScopeKey(shopId)
   const set = new Set(state.value.processed_keys || [])
   set.add(key)
   state.value.processed_keys = [...set]
   persistLocal()
-  localStorage.setItem(
-    LAST_PAYOUT_KEY,
-    new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-  )
+  const label = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+  localStorage.setItem(LAST_PAYOUT_KEY, label)
+  lastPayoutDate.value = label
 }
 
-const processAll = async () => {
-  if (isProcessingAll.value) return
-  isProcessingAll.value = true
-  try {
-    payableRows.value.forEach((row) => processShop(row.id))
-  } finally {
-    isProcessingAll.value = false
-  }
+// Payouts are not processed by the backend: this only records locally (this browser)
+// that the admin paid the shop outside the system. Always confirm first.
+const askMarkPaid = (row) => {
+  pendingPayoutRow.value = row
+  confirmPayoutOpen.value = true
 }
+
+const confirmMarkPaid = () => {
+  if (pendingPayoutRow.value) processShop(pendingPayoutRow.value.id)
+  pendingPayoutRow.value = null
+}
+
+const periodWord = computed(() => {
+  if (periodMode.value === 'month') return t('adminPanel.finance.periodMonth')
+  if (periodMode.value === 'all') return t('adminPanel.finance.periodAll')
+  return t('adminPanel.finance.periodToday')
+})
+
+const retryLoad = () => admin.load({ force: true }).catch(() => {})
 
 const triggerChartAnimation = async () => {
   chartReady.value = false
@@ -516,14 +649,52 @@ onMounted(async () => {
 <template>
     <section class="admin-page financial-page">
       <header class="page-head clean-head">
-        <h1 class="page-title">Admin Process Payouts</h1>
+        <h1 class="page-title">{{ $t('adminProcessPayouts') }}</h1>
       </header>
+
+    <div v-if="admin.loadError" class="admin-state-banner" role="alert">
+      <span>{{ $t('adminPanel.common.loadFailed', { error: admin.loadError }) }}</span>
+      <button type="button" class="btn btn-ghost" :disabled="admin.isLoading" @click="retryLoad">{{ $t('adminPanel.common.retry') }}</button>
+    </div>
+    <div v-if="admin.isLoading && !admin.hasLoaded" class="admin-state-loading" role="status">
+      <i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i>
+      <span>{{ $t('adminPanel.common.loading') }}</span>
+    </div>
+
+    <!-- ─── Income vs Expenses Summary ─────────────────────────── -->
+    <div class="income-expense-bar">
+      <div class="ie-card ie-income">
+        <div class="ie-icon"><i class="fa-solid fa-arrow-up"></i></div>
+        <div class="ie-body">
+          <span class="ie-label">{{ $t('adminPanel.finance.platformIncome', { period: periodWord }) }}</span>
+          <span class="ie-value">{{ fmtMoney(periodCommission) }}</span>
+        </div>
+      </div>
+      <div class="ie-arrow">
+        <i class="fa-solid fa-minus"></i>
+      </div>
+      <div class="ie-card ie-expense">
+        <div class="ie-icon"><i class="fa-solid fa-arrow-down"></i></div>
+        <div class="ie-body">
+          <span class="ie-label">{{ $t('adminPanel.finance.shopPayouts', { period: periodWord }) }}</span>
+          <span class="ie-value">{{ fmtMoney(periodNetPayout) }}</span>
+        </div>
+      </div>
+      <div class="ie-arrow"><i class="fa-solid fa-equals"></i></div>
+      <div class="ie-card ie-total">
+        <div class="ie-icon"><i class="fa-solid fa-chart-line"></i></div>
+        <div class="ie-body">
+          <span class="ie-label">{{ $t('adminPanel.finance.totalRevenue', { period: periodWord }) }}</span>
+          <span class="ie-value">{{ fmtMoney(periodGrossRevenue) }}</span>
+        </div>
+      </div>
+    </div>
 
     <div class="split-stats three compact-stats">
       <section class="card stat-wide">
         <div class="wide-stat">
           <div>
-            <div class="stat-label">PENDING PAYOUT AMOUNT</div>
+            <div class="stat-label">{{ $t('pendingPayoutAmount') }}</div>
             <div class="wide-value"><CountUp :value="Number(summary.pendingAmount || 0)" :formatter="fmtMoney" /></div>
           </div>
           <div class="stat-icon tint-red" aria-hidden="true"><i class="fa-solid fa-dollar-sign"></i></div>
@@ -533,7 +704,7 @@ onMounted(async () => {
       <section class="card stat-wide">
         <div class="wide-stat">
           <div>
-            <div class="stat-label">SHOPS TO PAY</div>
+            <div class="stat-label">{{ $t('shopsToPay') }}</div>
             <div class="wide-value"><CountUp :value="Number(summary.shopsToPay || 0)" /></div>
           </div>
           <div class="stat-icon tint-slate" aria-hidden="true"><i class="fa-regular fa-building"></i></div>
@@ -543,7 +714,7 @@ onMounted(async () => {
       <section class="card stat-wide">
         <div class="wide-stat">
           <div>
-            <div class="stat-label">LAST PAYOUT DATE</div>
+            <div class="stat-label">{{ $t('lastPayoutDate') }}</div>
             <div class="wide-value">{{ lastPayoutDate }}</div>
           </div>
           <div class="stat-icon tint-green" aria-hidden="true"><i class="fa-regular fa-calendar"></i></div>
@@ -553,7 +724,7 @@ onMounted(async () => {
         <div class="financial-grid">
       <section class="card chart-card span-2">
         <div class="card-head chart-head">
-          <h2 class="card-title">Total Earnings & Net Payouts</h2>
+          <h2 class="card-title">{{ $t('totalEarningsNetPayouts') }}</h2>
           <div class="card-chip">{{ selectedCategoryLabel }}</div>
         </div>
 
@@ -565,7 +736,7 @@ onMounted(async () => {
             :y1="18 + (n - 1) * 62.5"
             x2="742"
             :y2="18 + (n - 1) * 62.5"
-            stroke="#e5ecf6"
+            stroke="#e2e8f0"
             stroke-dasharray="4 4"
           />
 
@@ -632,18 +803,18 @@ onMounted(async () => {
         </svg>
 
         <div class="legend-row">
-          <span class="legend-chip"><span class="dot earnings"></span>Total Earnings</span>
-          <span class="legend-chip"><span class="dot commission"></span>Platform Commission</span>
-          <span class="legend-chip"><span class="dot net"></span>Net Payout</span>
+          <span class="legend-chip"><span class="dot earnings"></span>{{ $t('totalEarnings') }}</span>
+          <span class="legend-chip"><span class="dot commission"></span>{{ $t('platformCommission') }}</span>
+          <span class="legend-chip"><span class="dot net"></span>{{ $t('netPayout') }}</span>
         </div>
       </section>
       <section class="card chart-card">
         <div class="card-head chart-head">
-          <h2 class="card-title">Payout Distribution</h2>
+          <h2 class="card-title">{{ $t('payoutDistribution') }}</h2>
         </div>
                 <div class="donut-wrap" @mouseleave="hoveredDonutCategory = ''">
           <svg class="chart-svg" viewBox="0 0 220 220">
-            <circle cx="110" cy="110" r="72" fill="none" stroke="#e5e7eb" stroke-width="16" />
+            <circle cx="110" cy="110" r="72" fill="none" stroke="#e2e8f0" stroke-width="16" />
             <g transform="rotate(-90 110 110)">
               <circle
                 v-for="segment in distributionSegments"
@@ -692,7 +863,7 @@ onMounted(async () => {
 
       <section class="card chart-card span-2">
         <div class="card-head chart-head">
-          <h2 class="card-title">Pending Payout Trend</h2>
+          <h2 class="card-title">{{ $t('pendingPayoutTrend') }}</h2>
           <div class="card-chip">{{ selectedCategoryLabel }}</div>
         </div>
 
@@ -704,7 +875,7 @@ onMounted(async () => {
             :y1="18 + (n - 1) * 58.5"
             x2="740"
             :y2="18 + (n - 1) * 58.5"
-            stroke="#e5ecf6"
+            stroke="#e2e8f0"
             stroke-dasharray="4 4"
           />
 
@@ -723,7 +894,7 @@ onMounted(async () => {
             v-if="trendChart.linePath"
             :d="trendChart.linePath"
             fill="none"
-            stroke="#1f7bff"
+            stroke="#2563eb"
             stroke-width="3"
             stroke-linecap="round"
             class="line-main"
@@ -733,7 +904,7 @@ onMounted(async () => {
           <path
             v-if="trendChart.areaPath"
             :d="trendChart.areaPath"
-            fill="rgba(31, 123, 255, 0.14)"
+            fill="rgba(37, 99, 235, 0.14)"
             class="line-area"
           />
 
@@ -757,12 +928,12 @@ onMounted(async () => {
 
       <section class="card chart-card">
         <div class="card-head chart-head">
-          <h2 class="card-title">Payout Status</h2>
+          <h2 class="card-title">{{ $t('payoutStatus') }}</h2>
         </div>
 
         <div class="status-wrap">
           <svg class="chart-svg" viewBox="0 0 190 190">
-            <circle cx="95" cy="95" r="56" fill="none" stroke="#e5e7eb" stroke-width="16" />
+            <circle cx="95" cy="95" r="56" fill="none" stroke="#e2e8f0" stroke-width="16" />
             <g transform="rotate(-90 95 95)">
               <circle
                 v-for="segment in statusSegments"
@@ -793,14 +964,18 @@ onMounted(async () => {
 
     <section class="card">
       <div class="card-head table-head-clean">
-        <h2 class="card-title">Pending Payouts List</h2>
+        <h2 class="card-title">{{ $t('pendingPayoutsList') }}</h2>
         <div class="filters">
+          <button type="button" class="btn-export" @click="exportCSV" title="Download CSV report">
+            <i class="fa-solid fa-download" aria-hidden="true"></i>
+            <span>{{ $t('exportCsv') }}</span>
+          </button>
           <label class="chip-select" title="Choose day or month">
             <i class="fa-regular fa-calendar" aria-hidden="true"></i>
             <select v-model="periodMode" aria-label="Choose period mode">
-              <option value="day">Per Day (Today)</option>
-              <option value="month">Per Month (This Month)</option>
-              <option value="all">All time</option>
+              <option value="day">{{ $t('perDayToday') }}</option>
+              <option value="month">{{ $t('perMonthThisMonth') }}</option>
+              <option value="all">{{ $t('allTime') }}</option>
             </select>
             <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
           </label>
@@ -819,11 +994,11 @@ onMounted(async () => {
         <table class="data-table">
           <thead>
             <tr>
-              <th>SHOP NAME</th>
-              <th class="num">TOTAL EARNINGS</th>
-              <th class="num">PLATFORM COMMISSION</th>
-              <th class="num">NET PAYOUT</th>
-              <th class="actions">ACTION</th>
+              <th>{{ $t('shopName2') }}</th>
+              <th class="num">{{ $t('totalEarnings2') }}</th>
+              <th class="num">{{ $t('platformCommission2') }}</th>
+              <th class="num">{{ $t('netPayout2') }}</th>
+              <th class="actions">{{ $t('action') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -846,14 +1021,15 @@ onMounted(async () => {
                   type="button"
                   class="btn btn-soft"
                   :disabled="row.processed || row.gross <= 0"
-                  @click="processShop(row.id)"
+                  :title="$t('adminPanel.finance.markPaidHint')"
+                  @click="askMarkPaid(row)"
                 >
-                  {{ row.processed ? 'Processed' : row.gross > 0 ? 'Process Payment' : 'No Earnings' }}
+                  {{ row.processed ? $t('adminPanel.finance.markedPaid') : row.gross > 0 ? $t('adminPanel.finance.markPaid') : $t('adminPanel.finance.noEarnings') }}
                 </button>
               </td>
             </tr>
             <tr v-if="!pagedRows.length">
-              <td colspan="5" class="table-empty">No shops found for this filter.</td>
+              <td colspan="5" class="table-empty">{{ $t('noShopsFoundForThisFilter') }}</td>
             </tr>
           </tbody>
         </table>
@@ -865,7 +1041,7 @@ onMounted(async () => {
           OF {{ payoutRows.length }} SHOPS
         </div>
         <div class="pager">
-          <button type="button" class="pager-btn" :disabled="page === 1" @click="page -= 1">&lt;</button>
+          <button type="button" class="pager-btn" :disabled="page === 1" :aria-label="$t('adminPanel.common.prevPage')" @click="page -= 1">&lt;</button>
           <button
             v-for="p in pageNumbers"
             :key="p"
@@ -876,21 +1052,33 @@ onMounted(async () => {
           >
             {{ p }}
           </button>
-          <button type="button" class="pager-btn" :disabled="page === totalPages" @click="page += 1">&gt;</button>
+          <button type="button" class="pager-btn" :disabled="page === totalPages" :aria-label="$t('adminPanel.common.nextPage')" @click="page += 1">&gt;</button>
         </div>
       </div>
     </section>
+
+    <ConfirmModal
+      v-model="confirmPayoutOpen"
+      variant="primary"
+      :title="$t('adminPanel.finance.confirmTitle')"
+      :message="$t('adminPanel.finance.confirmMessage', { shop: pendingPayoutRow?.name || '', amount: fmtMoney(pendingPayoutRow?.payout || 0) })"
+      :helper-text="$t('adminPanel.finance.confirmHelper')"
+      :cancel-text="$t('cancel')"
+      :confirm-text="$t('adminPanel.finance.markPaid')"
+      @cancel="pendingPayoutRow = null"
+      @confirm="confirmMarkPaid"
+    />
   </section>
 </template>
 
 <style scoped>
 .financial-page {
-  --report-bg: #f6f9ff;
+  --report-bg: #f8fafc;
   --report-card: #ffffff;
-  --report-stroke: #e6ebf3;
-  --report-text: #153252;
-  --report-muted: #5f7189;
-  --report-primary: #1f7bff;
+  --report-stroke: #e2e8f0;
+  --report-text: #0f172a;
+  --report-muted: #64748b;
+  --report-primary: #2563eb;
   background: radial-gradient(circle at 18% -25%, #dbeafe 0%, transparent 42%), var(--report-bg);
   border-radius: 18px;
   padding: 2px;
@@ -939,7 +1127,7 @@ onMounted(async () => {
 
 .axis-label {
   font-size: 12px;
-  fill: #6b7f98;
+  fill: #64748b;
   font-weight: 600;
 }
 
@@ -951,9 +1139,9 @@ onMounted(async () => {
   animation: bar-grow 0.62s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.bar-earnings { fill: #1f7bff; }
-.bar-commission { fill: #f97316; }
-.bar-net { fill: #2bc96b; }
+.bar-earnings { fill: #2563eb; }
+.bar-commission { fill: #d97706; }
+.bar-net { fill: #16a34a; }
 
 .bar-tooltip,
 .trend-tooltip {
@@ -968,9 +1156,9 @@ onMounted(async () => {
 }
 
 .tooltip-title { fill: #e2e8f0; font-size: 12.5px; font-weight: 700; }
-.tooltip-net { fill: #22c55e; font-size: 12px; font-weight: 700; }
-.tooltip-commission { fill: #f97316; font-size: 12px; font-weight: 700; }
-.tooltip-earnings { fill: #3b82f6; font-size: 12px; font-weight: 700; }
+.tooltip-net { fill: #16a34a; font-size: 12px; font-weight: 700; }
+.tooltip-commission { fill: #d97706; font-size: 12px; font-weight: 700; }
+.tooltip-earnings { fill: #2563eb; font-size: 12px; font-weight: 700; }
 
 .legend-row {
   display: flex;
@@ -982,8 +1170,8 @@ onMounted(async () => {
 
 .legend-chip {
   border: none;
-  background: #eef4ff;
-  color: #2f4460;
+  background: #eff6ff;
+  color: #1e293b;
   font-weight: 700;
   font-size: 0.8rem;
   border-radius: 999px;
@@ -1000,9 +1188,9 @@ onMounted(async () => {
   display: inline-block;
 }
 
-.dot.earnings { background: #1f7bff; }
-.dot.commission { background: #f97316; }
-.dot.net { background: #2bc96b; }
+.dot.earnings { background: #2563eb; }
+.dot.commission { background: #d97706; }
+.dot.net { background: #16a34a; }
 
 .donut-wrap {
   position: relative;
@@ -1068,14 +1256,14 @@ onMounted(async () => {
 }
 
 .category-chip.muted {
-  color: #47617f;
-  background: #eef2f7;
+  color: #334155;
+  background: #e2e8f0;
 }
 
 .category-chip.active {
-  box-shadow: 0 8px 18px rgba(31, 123, 255, 0.24);
+  box-shadow: 0 8px 18px rgba(37, 99, 235, 0.24);
   transform: translateY(-1px);
-  border-color: rgba(31, 123, 255, 0.35);
+  border-color: rgba(37, 99, 235, 0.35);
 }
 
 .line-main {
@@ -1089,12 +1277,83 @@ onMounted(async () => {
 }
 
 .line-point {
-  fill: #1f7bff;
+  fill: #2563eb;
   stroke: #fff;
   stroke-width: 2;
   cursor: pointer;
   opacity: 0;
   animation: point-pop 0.42s ease forwards;
+}
+
+.income-expense-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+  flex-wrap: wrap;
+}
+
+.ie-card {
+  flex: 1;
+  min-width: 180px;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 1rem 1.1rem;
+  border-radius: 16px;
+  border: 1px solid var(--report-stroke);
+  background: #fff;
+  box-shadow: 0 4px 12px rgba(15, 36, 64, 0.06);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.ie-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 18px rgba(15, 36, 64, 0.1);
+}
+
+.ie-income { border-left: 4px solid #16a34a; }
+.ie-expense { border-left: 4px solid #dc2626; }
+.ie-total { border-left: 4px solid #2563eb; }
+
+.ie-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 1rem;
+  flex-shrink: 0;
+}
+
+.ie-income .ie-icon { background: #f0fdf4; color: #16a34a; }
+.ie-expense .ie-icon { background: #fef2f2; color: #dc2626; }
+.ie-total .ie-icon { background: #eff6ff; color: #2563eb; }
+
+.ie-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ie-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--report-muted);
+}
+
+.ie-value {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--report-text);
+}
+
+.ie-arrow {
+  font-size: 1rem;
+  color: var(--report-muted);
+  flex-shrink: 0;
 }
 
 .status-wrap {
@@ -1111,7 +1370,7 @@ onMounted(async () => {
   align-items: center;
   column-gap: 0.6rem;
   padding: 0.34rem 0.2rem;
-  color: #2f4768;
+  color: #1e293b;
   font-weight: 600;
 }
 
@@ -1146,6 +1405,34 @@ onMounted(async () => {
 .chip-select i:last-child {
   color: var(--mp-muted);
   font-size: 12px;
+}
+
+.btn-export {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--report-stroke);
+  background: #fff;
+  color: var(--report-text);
+  font-weight: 700;
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: all 0.18s ease;
+  white-space: nowrap;
+}
+
+.btn-export:hover {
+  background: #eff6ff;
+  border-color: var(--report-primary);
+  color: var(--report-primary);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.15);
+}
+
+.btn-export i {
+  font-size: 0.9rem;
 }
 
 .table-empty {

@@ -1,22 +1,27 @@
 <template>
-  <MobileCustomerLayout :show-back="false" :show-fab="false">
+  <MobileCustomerLayout :title="$t('notifications')" :show-back="false" :show-fab="false">
     <div class="notification-screen">
-      <UserNavbar
-        :nav-items="navItems"
-        :show-back="false"
-        :show-fallback-message="false"
-        @logout-request="handleLogout"
-      />
+      <UserNavbar :show-fallback-message="false" />
 
     <main class="notification-screen__body">
       <section class="notification-shell">
         <header class="notification-shell__header">
           <div>
-            <p class="notification-shell__eyebrow">Notifications</p>
-            <h1>Notification center</h1>
+            <p class="notification-shell__eyebrow">{{ $t('notifications') }}</p>
+            <h1>{{ $t('notificationCenter') }}</h1>
           </div>
           <div class="notification-shell__meta">
-            <span>{{ unreadCount }} unread</span>
+            <span>{{ $t('unreadCount', { count: unreadCount }) }}</span>
+            <button
+              v-if="hasUnread"
+              type="button"
+              class="mark-all-btn"
+              :disabled="markingAll"
+              @click="handleMarkAllAsRead"
+            >
+              <i class="fa-solid fa-check-double" aria-hidden="true"></i>
+              {{ markingAll ? $t('saving') : $t('markAllAsRead') }}
+            </button>
           </div>
         </header>
 
@@ -26,25 +31,40 @@
             :key="option.value"
             :class="['filter-pill', { active: activeFilter === option.value }]"
             type="button"
+            :aria-pressed="activeFilter === option.value"
             @click="activeFilter = option.value"
           >
-            {{ option.label }}
+            {{ $t(option.labelKey) }}
           </button>
         </div>
 
     <div class="notification-list">
-          <div v-if="isLoading" class="notification-list__state">Loading notifications...</div>
-          <div v-else-if="error" class="notification-list__state notification-list__state--error">
-            {{ error }}
+          <div v-if="isLoading" class="notification-list__state">{{ $t('loadingNotifications') }}</div>
+          <div v-else-if="error" class="notification-list__state notification-list__state--error" role="alert">
+            <span>{{ $t('loadNotificationsFailed') }}</span>
+            <button type="button" class="link-btn" @click="loadNotifications()">{{ $t('retry') }}</button>
           </div>
           <template v-else>
             <article
               v-for="item in displayedNotifications"
               :key="item.id"
               :class="['notification-row', { unread: item.status === 'unread' }]"
+              role="button"
+              tabindex="0"
               @click="handleNotificationClick(item)"
+              @keydown.enter.self.prevent="handleNotificationClick(item)"
+              @keydown.space.self.prevent="handleNotificationClick(item)"
             >
-              <img :src="item.user.avatar" :alt="item.user.name" class="notification-row__avatar" />
+              <img
+                v-if="item.user?.avatar && !brokenAvatars[item.id]"
+                :src="item.user.avatar"
+                alt=""
+                class="notification-row__avatar"
+                @error="brokenAvatars[item.id] = true"
+              />
+              <span v-else class="notification-row__avatar notification-row__avatar--icon" aria-hidden="true">
+                <i class="fa-solid fa-bell"></i>
+              </span>
               <div class="notification-row__content">
                 <div class="notification-row__heading">
                   <p class="notification-row__title">
@@ -56,18 +76,16 @@
                 <div class="notification-row__footer">
                   <span>{{ formatRelativeTime(item.timestamp) }}</span>
                 <button class="link-btn" type="button" @click.stop="toggleReadStatus(item.id)">
-                    {{ item.status === 'unread' ? 'Mark as read' : 'Mark as unread' }}
+                    {{ item.status === 'unread' ? $t('markAsRead') : $t('markAsUnread') }}
                   </button>
                 </div>
               </div>
               <span class="notification-row__dot" :class="{ unread: item.status === 'unread' }" />
             </article>
-            <p v-if="!filteredNotifications.length" class="notification-list__empty">
-              Nothing new here yet. Start a booking or send a message to see updates.
-            </p>
+            <p v-if="!filteredNotifications.length" class="notification-list__empty">{{ $t('nothingNewHereYetStartABookingOrSendAMessageToSeeUpdates') }}</p>
             <div v-if="canToggleView" class="notification-list__actions">
               <button type="button" class="link-btn" @click="toggleNotificationView">
-                {{ showAllNotifications ? 'See less' : 'See more' }}
+                {{ showAllNotifications ? $t('showLess') : $t('seeMore') }}
               </button>
             </div>
           </template>
@@ -92,14 +110,14 @@
         </div>
         <button class="icon-btn notification-detail-dialog__close" type="button" @click="closeDetailModal">
           <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-          <span class="sr-only">Close</span>
+          <span class="sr-only">{{ $t('close') }}</span>
         </button>
       </header>
       <div class="notification-detail-dialog__meta">
         <span>{{ formatFullDate(detailNotificationInfo.timestamp) }}</span>
         <span>{{ detailNotificationInfo.categoryLabel }}</span>
       </div>
-      <p class="notification-detail-dialog__body">{{ detailNotificationInfo.body || 'No additional details provided.' }}</p>
+      <p class="notification-detail-dialog__body">{{ detailNotificationInfo.body || $t('noAdditionalDetails') }}</p>
     </div>
   </div>
 
@@ -109,9 +127,10 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { userService } from '@/services/database.js'
+import { useI18n } from 'vue-i18n'
+import { useToast } from '@/composables/useToast'
 import UserNavbar from '@/components/UserNavbar.vue'
 import MobileCustomerLayout from '@/components/MobileCustomerLayout.vue'
 import CommonFooter from '@/components/CommonFooter.vue'
@@ -120,21 +139,13 @@ import { navigateFromNotification } from '@/utils/notificationNavigation'
 import '@/css/customer-responsive.css'
 
 const router = useRouter()
-
-const navItems = [
-  { label: 'Home', route: '/view_shop' },
-  { label: 'My Bookings', route: '/my-bookings' },
-  { label: 'Profile', route: '/user/profile' }
-]
-
-const handleLogout = async () => {
-  await userService.logout()
-  router.push('/login')
-}
+const { t, locale } = useI18n()
+const toast = useToast()
+const brokenAvatars = reactive({})
 
 const filterOptions = [
-  { label: 'All', value: 'all' },
-  { label: 'Unread', value: 'unread' }
+  { labelKey: 'categoryAll', value: 'all' },
+  { labelKey: 'filterUnread', value: 'unread' }
 ]
 
 const activeFilter = ref('all')
@@ -149,6 +160,20 @@ const {
 } = useNotifications()
 
 const hasUnread = computed(() => unreadCount.value > 0)
+
+const markingAll = ref(false)
+const handleMarkAllAsRead = async () => {
+  if (markingAll.value) return
+  markingAll.value = true
+  try {
+    await markAllAsRead()
+    toast.success(t('allNotificationsRead'))
+  } catch {
+    toast.error(t('markAllReadFailed'))
+  } finally {
+    markingAll.value = false
+  }
+}
 
 onMounted(() => {
   loadNotifications()
@@ -170,11 +195,11 @@ const detailNotificationInfo = computed(() => {
   }
 
   return {
-    subject: item.detailSubject || item.action || 'Notification',
-    subtitle: `From ${item.user?.name || 'a user'}`,
+    subject: item.detailSubject || item.action || t('notifications'),
+    subtitle: item.user?.name ? t('fromName', { name: item.user.name }) : '',
     body: item.detailBody || item.message || '',
     timestamp: item.timestamp,
-    categoryLabel: item.type || 'general'
+    categoryLabel: item.type || ''
   }
 })
 
@@ -183,8 +208,8 @@ const handleNotificationClick = async (item) => {
   if (item.status === 'unread') {
     try {
       await toggleReadStatus(item.id)
-    } catch (e) {
-      console.error('Failed to mark notification as read', e)
+    } catch {
+      // Not critical; the item stays unread.
     }
   }
 
@@ -239,19 +264,19 @@ const formatRelativeTime = (timestamp) => {
   const target = new Date(timestamp).getTime()
   const diffMs = now - target
   const minutes = Math.floor(diffMs / 60000)
-  if (minutes < 1) return 'Just now'
-  if (minutes < 60) return `${minutes}m ago`
+  if (minutes < 1) return t('justNow')
+  if (minutes < 60) return t('minutesAgo', { n: minutes })
   const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h ago`
+  if (hours < 24) return t('hoursAgo', { n: hours })
   const days = Math.floor(hours / 24)
-  if (days < 7) return `${days}d ago`
-  return new Date(timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  if (days < 7) return t('daysAgo', { n: days })
+  return new Date(timestamp).toLocaleDateString(locale.value === 'kh' ? 'km-KH' : 'en-US', { month: 'short', day: 'numeric' })
 }
 
 const formatFullDate = (timestamp) => {
   if (!timestamp) return ''
   const value = new Date(timestamp)
-  return value.toLocaleString('en-US', {
+  return value.toLocaleString(locale.value === 'kh' ? 'km-KH' : 'en-US', {
     dateStyle: 'medium',
     timeStyle: 'short'
   })
@@ -270,54 +295,57 @@ const formatFullDate = (timestamp) => {
 
 .notification-screen__body {
   flex: 1;
-  padding: 32px 24px;
+  padding: 24px 20px;
 }
 
 .notification-shell {
   max-width: 960px;
   margin: 0 auto;
-  background: linear-gradient(180deg, #fefefe 0%, #f2f7ff 100%);
-  border-radius: 32px;
-  padding: 32px;
-  box-shadow: 0 20px 60px rgba(15, 23, 42, 0.12);
+  background: #ffffff;
+  border-radius: 16px;
+  padding: 24px;
+  border: 1px solid #e2e8f0;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 16px;
 }
 
 .notification-shell__header {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 24px;
+  gap: 20px;
 }
 
 .notification-shell__eyebrow {
   margin: 0;
-  font-size: 0.85rem;
-  letter-spacing: 0.15em;
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #6366f1;
+  color: #64748b;
+  font-weight: 600;
 }
 
 .notification-shell__header h1 {
-  margin: 8px 0 0;
-  font-size: 2rem;
+  margin: 6px 0 0;
+  font-size: 1.25rem;
   color: #0f172a;
+  font-weight: 700;
 }
 
 .notification-shell__filters {
   display: flex;
-  gap: 12px;
+  gap: 8px;
 }
 
 .filter-pill {
   border-radius: 999px;
-  border: 1px solid #cbd5f5;
-  padding: 10px 20px;
+  border: 1px solid #cbd5e1;
+  padding: 6px 14px;
   background: #fff;
   color: #475569;
   font-weight: 600;
+  font-size: 0.78rem;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -333,7 +361,7 @@ const formatFullDate = (timestamp) => {
 .notification-list {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
 }
 
 .notification-list__actions {
@@ -342,11 +370,11 @@ const formatFullDate = (timestamp) => {
 }
 
 .notification-list__state {
-  padding: 14px;
-  border-radius: 18px;
+  padding: 12px;
+  border-radius: 12px;
   background: #f8fafc;
   color: #475569;
-  font-size: 0.9rem;
+  font-size: 0.82rem;
   text-align: center;
 }
 
@@ -357,38 +385,38 @@ const formatFullDate = (timestamp) => {
 
 .notification-row {
   display: grid;
-  grid-template-columns: 60px 1fr 14px;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 26px;
-  background: #eef2ff;
+  grid-template-columns: 44px 1fr 10px;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #f8fafc;
   align-items: center;
   position: relative;
   min-width: 0;
+  border: 1px solid #e2e8f0;
 }
 
 .notification-row.unread {
-  background: #dde5ff;
-  box-shadow: inset 0 0 0 1px rgba(99, 102, 241, 0.25);
+  background: #eff6ff;
+  border-color: #bfdbfe;
 }
 
 .notification-row__avatar {
-  width: 60px;
-  height: 60px;
-  border-radius: 16px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
   object-fit: cover;
-  box-shadow: 0 12px 20px rgba(15, 23, 42, 0.18);
 }
 
 .notification-row__content {
   background: #fff;
-  border-radius: 22px;
-  padding: 16px;
+  border-radius: 12px;
+  padding: 12px;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  box-shadow: 0 12px 24px rgba(15, 23, 42, 0.08);
+  gap: 4px;
+  border: 1px solid #f1f5f9;
 }
 
 .notification-row__heading {
@@ -397,26 +425,27 @@ const formatFullDate = (timestamp) => {
 
 .notification-row__title {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
-  color: #111827;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #0f172a;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  line-height: 1.4;
+  line-height: 1.35;
   word-break: break-word;
   overflow-wrap: anywhere;
 }
 
 .notification-row__name {
-  color: #4338ca;
+  color: #2563eb;
+  font-weight: 700;
 }
 
 .notification-row__message {
   margin: 0;
   color: #475569;
-  font-size: 0.9rem;
-  line-height: 1.45;
+  font-size: 0.8rem;
+  line-height: 1.4;
   word-break: break-word;
   overflow-wrap: anywhere;
 }
@@ -425,8 +454,8 @@ const formatFullDate = (timestamp) => {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 0.8rem;
+  gap: 6px;
+  font-size: 0.72rem;
   color: #94a3b8;
   align-items: center;
 }
@@ -436,6 +465,7 @@ const formatFullDate = (timestamp) => {
   border: none;
   color: #2563eb;
   font-weight: 600;
+  font-size: 0.72rem;
   cursor: pointer;
 }
 
@@ -448,18 +478,18 @@ const formatFullDate = (timestamp) => {
   align-items: center;
   justify-content: center;
   padding: 1.5rem;
-  z-index: 70;
+  z-index: 1000;
 }
 
 .notification-detail-dialog__panel {
   background: #fff;
-  border-radius: 20px;
+  border-radius: 16px;
   width: min(520px, 100%);
-  padding: 1.5rem;
-  box-shadow: 0 30px 60px rgba(15, 23, 42, 0.35);
+  padding: 1.25rem;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.35);
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 0.75rem;
 }
 
 .notification-detail-dialog__header {
@@ -471,75 +501,78 @@ const formatFullDate = (timestamp) => {
 
 .notification-detail-dialog__title {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: 1.1rem;
   font-weight: 700;
   color: #0f172a;
 }
 
 .notification-detail-dialog__subtitle {
   margin: 0.25rem 0 0;
-  font-size: 0.85rem;
-  color: #6b7280;
+  font-size: 0.8rem;
+  color: #64748b;
 }
 
 .notification-detail-dialog__meta {
   display: flex;
   gap: 1rem;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   color: #475569;
 }
 
 .notification-detail-dialog__body {
   margin: 0;
   line-height: 1.5;
-  color: #111827;
+  color: #0f172a;
   white-space: pre-wrap;
+  font-size: 0.88rem;
 }
 
 .notification-detail-dialog__close {
   border: none;
   background: transparent;
-  color: #6b7280;
+  color: #64748b;
   font-size: 1rem;
   padding: 0;
   cursor: pointer;
 }
 
 .notification-row__dot {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: rgba(99, 102, 241, 0.5);
+  background: transparent;
 }
 
 .notification-row__dot.unread {
-  background: #a855f7;
+  background: #2563eb;
 }
 
 .notification-list__empty {
   text-align: center;
   color: #94a3b8;
   margin: 12px 0;
+  font-size: 0.82rem;
 }
 
 .notification-shell__footer {
   display: flex;
-  gap: 12px;
+  gap: 10px;
 }
 
 .mark-read,
 .view-all {
   flex: 1;
-  border-radius: 14px;
-  padding: 12px 0;
+  border-radius: 10px;
+  padding: 10px 0;
   font-weight: 600;
+  font-size: 0.82rem;
   border: none;
   cursor: pointer;
 }
 
 .mark-read {
   background: #fff;
-  border: 1px solid #cbd5f5;
+  border: 1px solid #cbd5e1;
   color: #2563eb;
 }
 
@@ -549,29 +582,33 @@ const formatFullDate = (timestamp) => {
 }
 
 .view-all {
-  background: linear-gradient(135deg, #7c3aed, #a855f7);
+  background: #2563eb;
   color: #fff;
   text-align: center;
   text-decoration: none;
 }
 
 .notification-shell__meta {
-  font-size: 0.9rem;
+  font-size: 0.8rem;
   color: #94a3b8;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 @media (max-width: 860px) {
   .notification-shell {
-    padding: 24px;
+    padding: 20px;
   }
 
   .notification-row {
-    grid-template-columns: 52px 1fr 10px;
+    grid-template-columns: 40px 1fr 8px;
   }
 
   .notification-row__avatar {
-    width: 52px;
-    height: 52px;
+    width: 40px;
+    height: 40px;
   }
 }
 
@@ -595,5 +632,42 @@ const formatFullDate = (timestamp) => {
   .notification-row__dot {
     display: none;
   }
+}
+.mark-all-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 10px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid #2563eb;
+  background: #ffffff;
+  color: #2563eb;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.mark-all-btn:hover:not(:disabled) {
+  background: #eff6ff;
+}
+
+.mark-all-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.notification-row__avatar--icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.notification-row:focus-visible {
+  outline: 3px solid #93c5fd;
+  outline-offset: 2px;
 }
 </style>

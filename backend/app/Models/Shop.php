@@ -23,6 +23,7 @@ class Shop extends Model
         'location',
         'phone',
         'img_url',
+        'qr_img_url',
         'latitude',
         'longitude',
         'map_url',
@@ -38,6 +39,11 @@ class Shop extends Model
     public function owner(): BelongsTo
     {
         return $this->belongsTo(User::class, 'owner_id');
+    }
+
+    public function city(): BelongsTo
+    {
+        return $this->belongsTo(City::class);
     }
 
     public function getImgUrlFullAttribute(): ?string

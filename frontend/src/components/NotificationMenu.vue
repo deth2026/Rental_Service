@@ -124,8 +124,8 @@ const formatNotificationTitle = (item) => {
   <div class="notification-panel panel-slim">
     <header class="notification-panel__header">
       <div>
-        <h3>Notifications</h3>
-        <p class="notification-panel__subtitle">Stay on top of incoming orders and updates.</p>
+        <h3>{{ $t('notifications') }}</h3>
+        <p class="notification-panel__subtitle">{{ $t('stayOnTopOfIncomingOrdersAndUpdates') }}</p>
       </div>
       <button class="header-menu" type="button" aria-label="Open menu">
         <span class="dot" />
@@ -148,7 +148,7 @@ const formatNotificationTitle = (item) => {
 
 
     <div class="notification-panel__list">
-      <div v-if="isLoading" class="notification-panel__state">Loading notifications...</div>
+      <div v-if="isLoading" class="notification-panel__state">{{ $t('loadingNotifications') }}</div>
       <div v-else-if="error" class="notification-panel__state notification-panel__state--error">
         {{ error }}
       </div>
@@ -170,17 +170,13 @@ const formatNotificationTitle = (item) => {
             <span class="notification-item__time">{{ formatRelativeTime(item.timestamp) }}</span>
           </div>
         </article>
-        <p v-if="!filteredForTab.length" class="notification-panel__empty">
-          No notifications yet. Check back after you receive activity.
-        </p>
+        <p v-if="!filteredForTab.length" class="notification-panel__empty">{{ $t('noNotificationsYetCheckBackAfterYouReceiveActivity') }}</p>
       </template>
     </div>
 
     <footer class="notification-panel__footer">
-      <button class="mark-read" :disabled="!hasUnread || isLoading" @click="markAllAsRead(props.shopId)">
-        Mark all as read
-      </button>
-      <router-link :to="{ name: 'notifications' }" class="view-all">View all notifications</router-link>
+      <button class="mark-read" :disabled="!hasUnread || isLoading" @click="markAllAsRead(props.shopId)">{{ $t('markAllAsRead') }}</button>
+      <router-link :to="{ name: 'notifications' }" class="view-all">{{ $t('viewAllNotifications') }}</router-link>
     </footer>
   </div>
 </template>
@@ -210,13 +206,13 @@ const formatNotificationTitle = (item) => {
 .notification-panel__header h3 {
   margin: 0;
   font-size: 1.35rem;
-  color: #111827;
+  color: #0f172a;
 }
 
 .notification-panel__subtitle {
   margin: 4px 0 0;
   font-size: 0.85rem;
-  color: #6b7280;
+  color: #64748b;
 }
 
 .header-menu {
@@ -232,7 +228,7 @@ const formatNotificationTitle = (item) => {
 .header-menu .dot {
   width: 4px;
   height: 4px;
-  background: #6b7280;
+  background: #64748b;
   border-radius: 50%;
 }
 
@@ -248,14 +244,14 @@ const formatNotificationTitle = (item) => {
   border: none;
   font-weight: 600;
   background: #f3f4ff;
-  color: #6b7280;
+  color: #64748b;
   cursor: pointer;
   transition: all 0.2s ease;
 }
 
 .notification-tab.active {
-  background: #eef2ff;
-  color: #4338ca;
+  background: #eff6ff;
+  color: #1d4ed8;
 }
 
 .notification-panel__list {
@@ -287,7 +283,7 @@ const formatNotificationTitle = (item) => {
   gap: 16px;
   padding: 12px;
   border-radius: 18px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   background: #ffffff;
   box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
   min-width: 0;
@@ -301,7 +297,7 @@ const formatNotificationTitle = (item) => {
   min-height: 40px;
   flex: 0 0 40px;
   border-radius: 50%;
-  background: #eef2ff;
+  background: #eff6ff;
   display: grid;
   place-items: center;
   font-weight: 700;
@@ -329,7 +325,7 @@ const formatNotificationTitle = (item) => {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #ef4444;
+  background: #dc2626;
   border: 2px solid #ffffff;
 }
 
@@ -344,7 +340,7 @@ const formatNotificationTitle = (item) => {
 .notification-item__title {
   margin: 0;
   font-weight: 700;
-  color: #111827;
+  color: #0f172a;
   line-height: 1.35;
   word-break: break-word;
   overflow-wrap: anywhere;
@@ -370,7 +366,7 @@ const formatNotificationTitle = (item) => {
 
 .notification-panel__empty {
   font-size: 0.9rem;
-  color: #6b7280;
+  color: #64748b;
   text-align: center;
   padding: 20px;
 }
@@ -384,11 +380,11 @@ const formatNotificationTitle = (item) => {
 
 .mark-read {
   border-radius: 999px;
-  border: 1px solid #e0e7ff;
+  border: 1px solid #dbeafe;
   background: #fff;
   padding: 10px 18px;
   font-weight: 600;
-  color: #4338ca;
+  color: #1d4ed8;
   cursor: pointer;
   transition: border-color 0.2s ease;
 }
@@ -400,7 +396,7 @@ const formatNotificationTitle = (item) => {
 
 .view-all {
   font-weight: 600;
-  color: #4338ca;
+  color: #1d4ed8;
 }
 
 @media (max-width: 640px) {

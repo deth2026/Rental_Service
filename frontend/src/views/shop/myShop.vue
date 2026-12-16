@@ -1,17 +1,38 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
-import { shopApi } from "@/services/api";
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { shopApi, cityApi } from "@/services/api";
+import { useToast } from "@/composables/useToast";
+import { extractCoordinatesFromMapUrl } from "@/utils/shopLocation";
 import "../../css/Myshop.css";
 
+const emit = defineEmits(["changed", "navigate"]);
+const { t } = useI18n();
+const toast = useToast();
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+const CAMBODIA_PROVINCES = [
+  'Banteay Meanchey', 'Battambang', 'Kampong Cham', 'Kampong Chhnang',
+  'Kampong Speu', 'Kampong Thom', 'Kampot', 'Kandal', 'Kep',
+  'Koh Kong', 'Kratie', 'Mondulkiri', 'Oddar Meanchey', 'Pailin',
+  'Phnom Penh', 'Preah Sihanouk', 'Preah Vihear', 'Prey Veng',
+  'Pursat', 'Ratanakiri', 'Siem Reap', 'Stung Treng', 'Svay Rieng',
+  'Takeo', 'Tboung Khmum'
+]
+
+const provinces = ref([...CAMBODIA_PROVINCES])
+
 const shop = ref(null);
+const shopLoaded = ref(false);
 const ownerName = ref("");
 const ownerEmail = ref("");
+const ownerVerified = ref(false);
+const detectingLocation = ref(false);
 
 // Computed property to check if shop exists
 const hasShop = computed(() => !!shop.value);
 
 const showCreateModal = ref(false);
-const showSuccessPopup = ref(false);
 const showSingleShopAlert = ref(false);
 const loading = ref(false);
 const error = ref("");
@@ -33,7 +54,6 @@ const createForm = reactive({
   latitude: "",
   longitude: "",
   map_url: "",
-  status: "active",
   instagram: "",
   facebook: "",
   img_url: "",
@@ -87,17 +107,8 @@ const getUserId = () => {
   }
 };
 
-const asArray = (payload) => payload?.data || payload || [];
-
-const formatDateTime = (value) => {
-  if (!value) return "N/A";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return String(value);
-  return date.toLocaleDateString();
-};
-
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000/api";
+  import.meta.env.VITE_API_BASE_URL || `${window.location.origin}/api`;
 const API_ROOT = API_BASE_URL.replace(/\/api\/?$/, "").replace(/\/$/, "");
 
 const getShopImageUrl = (url) => {
@@ -127,8 +138,8 @@ const loadMyShop = async () => {
   const storedUser = getStoredUser();
   ownerName.value = storedUser?.name || "N/A";
   ownerEmail.value = storedUser?.email || "";
+  ownerVerified.value = Boolean(storedUser?.is_verified);
 
-  // Clear shop first to ensure we get fresh data
   shop.value = null;
   const cachedShop = getCachedShop(ownerId);
   if (cachedShop) {
@@ -136,29 +147,17 @@ const loadMyShop = async () => {
   }
 
   try {
-    const response = await shopApi.getAll();
-    const shops = asArray(response.data);
-    const myShops = shops.filter(
-      (item) => Number(item.owner_id) === Number(ownerId),
-    );
-
-    if (!myShops.length) {
+    const response = await shopApi.getMyShop();
+    const data = response.data;
+    if (!data || (response.status && response.status === 204)) {
       shop.value = null;
       setCachedShop(ownerId, null);
       return;
     }
 
-    myShops.sort((a, b) => {
-      const aTime = a.created_at ? new Date(a.created_at).getTime() : 0;
-      const bTime = b.created_at ? new Date(b.created_at).getTime() : 0;
-
-      if (bTime !== aTime) return bTime - aTime;
-      return Number(b.id || 0) - Number(a.id || 0);
-    });
-
-    shop.value = myShops[0];
+    shop.value = data;
     shopImageLoadFailed.value = false;
-    setCachedShop(ownerId, shop.value);
+    setCachedShop(ownerId, data);
     ownerName.value =
       shop.value?.owner_name ||
       shop.value?.owner?.name ||
@@ -175,6 +174,9 @@ const loadMyShop = async () => {
       shop.value = null;
     }
     ownerName.value = storedUser?.name || "N/A";
+    toast.error(t("failedToLoadShop"));
+  } finally {
+    shopLoaded.value = true;
   }
 };
 
@@ -187,7 +189,6 @@ const resetForm = () => {
   createForm.latitude = "";
   createForm.longitude = "";
   createForm.map_url = "";
-  createForm.status = "active";
   createForm.instagram = "";
   createForm.facebook = "";
   createForm.img_url = "";
@@ -213,43 +214,59 @@ const validateCreateForm = () => {
   return phone.length >= 7;
 };
 
-const extractCoordinatesFromMapUrl = (value) => {
-  const url = String(value || "").trim();
-  if (!url) return null;
+const syncCoordinatesFromMapUrl = () => {
+  const coords = extractCoordinatesFromMapUrl(createForm.map_url)
+  if (!coords) return
+  createForm.latitude = String(coords.lat)
+  createForm.longitude = String(coords.lng)
+}
 
-  const patterns = [
-    /@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
-    /[?&](?:q|query|ll|destination|origin)=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
-    /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
-  ];
-
-  for (const pattern of patterns) {
-    const match = url.match(pattern);
-    if (!match) continue;
-    const lat = Number(match[1]);
-    const lng = Number(match[2]);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
-    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
-    return { lat, lng };
+const detectCurrentLocation = () => {
+  if (detectingLocation.value) return
+  if (!navigator?.geolocation) {
+    error.value = t("geolocationNotSupported")
+    return
   }
 
-  return null;
-};
+  detectingLocation.value = true
+  error.value = ""
 
-const onMapUrlBlur = () => {
-  const coords = extractCoordinatesFromMapUrl(createForm.map_url);
-  if (!coords) return;
-  // Always update latitude and longitude from the map URL
-  createForm.latitude = String(coords.lat);
-  createForm.longitude = String(coords.lng);
+  navigator.geolocation.getCurrentPosition(
+    (position) => {
+      createForm.latitude = String(position.coords.latitude)
+      createForm.longitude = String(position.coords.longitude)
+      detectingLocation.value = false
+    },
+    () => {
+      detectingLocation.value = false
+      error.value = t("unableToGetLocation")
+    },
+    { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
+  )
+}
+
+watch(
+  () => createForm.map_url,
+  () => {
+    syncCoordinatesFromMapUrl()
+  }
+)
+
+const isAcceptableImage = (file) => {
+  if (!file) return false;
+  if (!String(file.type || "").startsWith("image/")) {
+    toast.error(t("selectValidImageFile"));
+    return false;
+  }
+  if (file.size > MAX_IMAGE_BYTES) {
+    toast.error(t("imageTooLarge5mb"));
+    return false;
+  }
+  return true;
 };
 
 const applyShopImageFile = (file) => {
-  if (!file) return;
-  if (!file.type.startsWith("image/")) {
-    error.value = "Please select a valid image file.";
-    return;
-  }
+  if (!isAcceptableImage(file)) return;
   if (shopImagePreview.value) {
     URL.revokeObjectURL(shopImagePreview.value);
   }
@@ -311,10 +328,7 @@ const setChangeImagePreview = (file) => {
 
 const updateShopImage = async (file) => {
   if (!shop.value?.id) return;
-  if (!file || !file.type.startsWith("image/")) {
-    error.value = "Please select a valid image file.";
-    return;
-  }
+  if (!isAcceptableImage(file)) return;
 
   isUpdatingImage.value = true;
   error.value = "";
@@ -335,8 +349,10 @@ const updateShopImage = async (file) => {
       URL.revokeObjectURL(changeImagePreview.value);
       changeImagePreview.value = "";
     }
+    toast.success(t("coverUpdated"));
+    emit("changed");
   } catch (e) {
-    error.value = e?.response?.data?.message || "Failed to update shop image.";
+    toast.error(e?.response?.data?.message || t("coverUpdateFailed"));
     console.error("Update shop image error", e);
   } finally {
     isUpdatingImage.value = false;
@@ -345,9 +361,8 @@ const updateShopImage = async (file) => {
 
 const onChangeShopImage = async (event) => {
   const file = event.target.files?.[0] || null;
-  if (file) {
-    setChangeImagePreview(file);
-  }
+  if (!isAcceptableImage(file)) return;
+  setChangeImagePreview(file);
   await updateShopImage(file);
 };
 
@@ -387,8 +402,10 @@ const removeShopImage = async () => {
       setCachedShop(getUserId(), updatedShop);
     }
     await loadMyShop();
+    toast.success(t("coverRemoved"));
+    emit("changed");
   } catch (e) {
-    error.value = e?.response?.data?.message || "Failed to delete shop image.";
+    toast.error(e?.response?.data?.message || t("coverRemoveFailed"));
     console.error("Delete shop image error", e);
   } finally {
     isUpdatingImage.value = false;
@@ -396,12 +413,13 @@ const removeShopImage = async () => {
 };
 
 const createShop = async () => {
+  if (loading.value) return;
   if (createForm.map_url && (!createForm.latitude || !createForm.longitude)) {
-    onMapUrlBlur();
+    syncCoordinatesFromMapUrl();
   }
-  
+
   if (!validateCreateForm()) {
-    error.value = "Please fill all required fields (name, address, phone, description).";
+    error.value = t("createShopRequiredFields");
     return;
   }
 
@@ -424,7 +442,6 @@ const createShop = async () => {
         payload.append("longitude", createForm.longitude);
       if (createForm.map_url) payload.append("map_url", createForm.map_url.trim());
       payload.append("phone", createForm.phone.trim());
-      payload.append("status", createForm.status);
       // the backend expects the field name img_url
       payload.append("img_url", shopImageFile.value);
     } else {
@@ -438,7 +455,6 @@ const createShop = async () => {
         longitude: createForm.longitude || null,
         map_url: createForm.map_url.trim() || null,
         phone: createForm.phone.trim(),
-        status: createForm.status,
         img_url: createForm.img_url || null,
       };
     }
@@ -452,38 +468,48 @@ const createShop = async () => {
     await loadMyShop();
 
     showCreateModal.value = false;
-    showSuccessPopup.value = true;
     resetForm();
-
-    setTimeout(() => {
-      showSuccessPopup.value = false;
-    }, 1400);
+    toast.success(t("yourShopWasCreated"));
+    // Let the dashboard reload so the onboarding disappears everywhere
+    emit("changed");
   } catch (e) {
-    error.value = e?.response?.data?.message || "Create shop failed.";
+    error.value = e?.response?.data?.message || t("createShopFailed");
     console.error("Create shop error", e);
+    if (e?.response?.status === 422 && !shop.value) {
+      // e.g. "You already have a shop." — re-sync with the server
+      await loadMyShop();
+      if (shop.value) {
+        showCreateModal.value = false;
+        toast.error(error.value);
+        emit("changed");
+      }
+    }
   } finally {
     loading.value = false;
   }
 };
 
-const copyStatus = ref("Copy link");
+const shopStatusLabel = computed(() =>
+  String(shop.value?.status || "").toLowerCase() === "active" ? t("active") : t("inactive")
+);
+const qrImageSrc = computed(() => shop.value?.qr_img_url_full || "");
 
-const copyMapUrl = async () => {
-  const url = shop.value?.map_url;
-  if (!url || !navigator?.clipboard) return;
+const loadCities = async () => {
   try {
-    await navigator.clipboard.writeText(url);
-    copyStatus.value = "Copied!";
-    window.setTimeout(() => {
-      copyStatus.value = "Copy link";
-    }, 1600);
+    const response = await cityApi.getAll()
+    const cities = response.data?.data || response.data || []
+    if (Array.isArray(cities) && cities.length) {
+      const apiNames = cities.map(c => c.name).filter(Boolean)
+      const merged = Array.from(new Set([...CAMBODIA_PROVINCES, ...apiNames]))
+      provinces.value = merged
+    }
   } catch {
-    copyStatus.value = "Try again";
+    // fall back to hardcoded list
   }
-};
+}
 
 onMounted(async () => {
-  await loadMyShop();
+  await Promise.all([loadMyShop(), loadCities()]);
 });
 
 onBeforeUnmount(() => {
@@ -499,13 +525,18 @@ onBeforeUnmount(() => {
 <template>
   <div class="myshop-page">
     <div class="page-header">
-      <h1>My Shop</h1>
-      <button v-if="!shop" class="create-btn" @click="handleCreateClick">Create Shop</button>
+      <h1>{{ $t('myShop') }}</h1>
+      <button v-if="shopLoaded && !shop" class="create-btn" @click="handleCreateClick">{{ $t('createShop2') }}</button>
+      <button v-else-if="shop" class="create-btn" type="button" @click="emit('navigate', 'settings')">{{ $t('editShopDetails') }}</button>
     </div>
 
-    <div v-if="!shop" class="empty-state">
-      <h3>No shop information yet</h3>
-      <p>Click Create Shop and fill in your shop information.</p>
+    <div v-if="!shop && !shopLoaded" class="empty-state">
+      <p>{{ $t('loading') }}</p>
+    </div>
+
+    <div v-else-if="!shop" class="empty-state">
+      <h3>{{ $t('noShopInformationYet') }}</h3>
+      <p>{{ $t('createShopInfo') }}</p>
     </div>
 
     <div v-else class="shop-card">
@@ -513,7 +544,7 @@ onBeforeUnmount(() => {
         <div class="shop-settings-header">
           <div class="settings-title">
             <span class="settings-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="#0284c7" stroke-width="1.8">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.8">
                 <path d="M12 3v2.2"></path>
                 <path d="M12 18.8V21"></path>
                 <path d="M4.22 5.64l1.56 1.56"></path>
@@ -526,15 +557,15 @@ onBeforeUnmount(() => {
               </svg>
             </span>
             <div>
-              <h2>Ownership setting</h2>
-              <p>Manage your shop profile details and contact info.</p>
+              <h2>{{ $t('ownershipSetting') }}</h2>
+              <p>{{ $t('manageYourShopProfileDetailsAndContactInfo') }}</p>
             </div>
           </div>
           <span
             class="status-badge"
             :class="(shop.status || 'inactive').toLowerCase()"
           >
-            <span>{{ shop.status || "inactive" }}</span>
+            <span>{{ shopStatusLabel }}</span>
           </span>
         </div>
 
@@ -543,7 +574,7 @@ onBeforeUnmount(() => {
             <img
               v-if="shopImageSrc"
               :src="shopImageSrc"
-              alt="Shop Image"
+:alt="shop.name || $t('shopCover')"
               class="shop-cover-image"
               @error="onShopImageError"
             />
@@ -564,7 +595,7 @@ onBeforeUnmount(() => {
             <input
               ref="changeImageInputRef"
               type="file"
-              accept="image/png,image/jpeg,image/webp"
+              accept="image/*"
               class="hidden-file-input"
               @change="onChangeShopImage"
             />
@@ -575,9 +606,7 @@ onBeforeUnmount(() => {
               type="button"
               class="profile-btn primary"
               @click="handleCreateClick"
-            >
-              Create Shop
-            </button>
+            >{{ $t('createShop2') }}</button>
             <button
               v-else
               type="button"
@@ -585,7 +614,7 @@ onBeforeUnmount(() => {
               :disabled="isUpdatingImage"
               @click="triggerChangeImagePicker"
             >
-              {{ isUpdatingImage ? "Updating..." : "Upload Profile" }}
+              {{ isUpdatingImage ? $t('saving') : $t('changeCover') }}
             </button>
             <button
               v-if="shop"
@@ -593,9 +622,7 @@ onBeforeUnmount(() => {
               class="profile-btn ghost"
               :disabled="isUpdatingImage || !shopImageSrc"
               @click="removeShopImage"
-            >
-              Remove Profile
-            </button>
+            >{{ $t('removeCover') }}</button>
           </div>
         </div>
         <p v-if="error && !showCreateModal" class="error-text">
@@ -604,50 +631,87 @@ onBeforeUnmount(() => {
 
         <div class="settings-form-grid">
           <label class="settings-field">
-            <span>Full name</span>
+            <span>{{ $t('fullName') }}</span>
             <input type="text" :value="ownerName" readonly />
           </label>
           <label class="settings-field">
-            <span>Email address</span>
+            <span>{{ $t('emailAddress') }}</span>
             <div class="input-with-badge">
               <input type="email" :value="ownerEmail" readonly />
-              <span class="verified-badge">Verified</span>
+              <span v-if="ownerVerified" class="verified-badge">{{ $t('verified') }}</span>
             </div>
           </label>
           <label class="settings-field">
-            <span>Shop name</span>
+            <span>{{ $t('shopName') }}</span>
             <input type="text" :value="shop.name || ''" readonly />
           </label>
           <label class="settings-field">
-            <span>Status</span>
-            <select disabled>
-              <option :value="shop.status">{{ shop.status || "inactive" }}</option>
-            </select>
-          </label>
-          <label class="settings-field">
-            <span>Phone number</span>
-            <input type="text" :value="shop.phone || ''" readonly />
-          </label>
-          <label class="settings-field">
-            <span>Password</span>
-            <div class="password-field">
-              <input
-                type="password"
-                placeholder="Enter new password or leave blank"
-                readonly
-              />
-              <button class="eye-btn" type="button" aria-label="Show password">
-                <svg viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2">
-                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                  <circle cx="12" cy="12" r="3"></circle>
-                </svg>
-              </button>
+            <span>{{ $t('provinceCity2') }}</span>
+            <div class="province-display">
+              <i class="fa-solid fa-location-dot province-icon"></i>
+              <span class="province-value">{{ shop.city?.name || shop.location || '—' }}</span>
             </div>
           </label>
+          <label class="settings-field">
+            <span>{{ $t('status') }}</span>
+            <input type="text" :value="shopStatusLabel" readonly />
+          </label>
+          <label class="settings-field">
+            <span>{{ $t('phoneNumber') }}</span>
+            <input type="text" :value="shop.phone || ''" readonly />
+          </label>
           <label class="settings-field full">
-            <span>Shop address</span>
+            <span>{{ $t('shopAddress2') }}</span>
             <textarea rows="2" :value="shop.address || ''" readonly></textarea>
           </label>
+        </div>
+
+        <!-- Payment QR code (read-only; managed in Settings) -->
+        <div class="shop-qr-preview">
+          <div class="shop-qr-preview__text">
+            <h3 class="location-preview-title">
+              <i class="fa-solid fa-qrcode" aria-hidden="true"></i>{{ $t('paymentQrCode') }}</h3>
+            <p>{{ qrImageSrc ? $t('paymentQrCodeHint') : $t('noQrUploadedHint') }}</p>
+            <button type="button" class="profile-btn ghost" @click="emit('navigate', 'settings')">{{ $t('changeInSettings') }}</button>
+          </div>
+          <img v-if="qrImageSrc" :src="qrImageSrc" :alt="$t('paymentQrCode')" class="shop-qr-preview__img" />
+        </div>
+
+        <!-- Shop Location Preview -->
+        <div v-if="shop && (shop.latitude || shop.longitude || shop.address)" class="shop-location-preview">
+          <h3 class="location-preview-title">
+            <i class="fa-solid fa-map-location-dot"></i>{{ $t('shopLocation2') }}</h3>
+          <div class="location-preview-content">
+            <div class="location-preview-info">
+              <p v-if="shop.address" class="location-address">
+                <i class="fa-solid fa-location-dot"></i>
+                {{ shop.address }}
+              </p>
+              <p v-if="shop.latitude && shop.longitude" class="location-coords">
+                <i class="fa-solid fa-crosshairs"></i>
+                {{ shop.latitude }}, {{ shop.longitude }}
+              </p>
+              <a
+                v-if="shop.latitude && shop.longitude"
+                :href="`https://www.google.com/maps?q=${shop.latitude},${shop.longitude}`"
+                target="_blank"
+                rel="noopener"
+                class="location-map-link"
+              >
+                <i class="fa-solid fa-arrow-up-right-from-square"></i>{{ $t('openInGoogleMaps') }}</a>
+            </div>
+            <div class="location-preview-map">
+              <iframe
+                v-if="shop.latitude && shop.longitude"
+                :src="`https://www.openstreetmap.org/export/embed.html?bbox=${Number(shop.longitude)-0.01},${Number(shop.latitude)-0.01},${Number(shop.longitude)+0.01},${Number(shop.latitude)+0.01}&layer=mapnik&marker=${shop.latitude},${shop.longitude}`"
+                width="100%"
+                height="200"
+                style="border: 0; border-radius: 12px;"
+                loading="lazy"
+:title="$t('shopLocation2')"
+              ></iframe>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -660,17 +724,19 @@ onBeforeUnmount(() => {
       <div class="modal-card create-shop-modal">
         <div class="modal-header create-shop-header">
           <div>
-            <h3>Create New Shop</h3>
-            <p class="shop-header-sub">
-              Add a new rental shop (pending approval by default).
-            </p>
+            <h3>{{ $t('createNewShop') }}</h3>
+            <p class="shop-header-sub">{{ $t('addANewRentalShopPendingApprovalByDefault') }}</p>
           </div>
           <button
+            type="button"
             class="close-btn"
             @click="closeCreateModal"
-            aria-label="Close"
+            :aria-label="$t('close')"
           >
-            x
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
           </button>
         </div>
 
@@ -704,8 +770,8 @@ onBeforeUnmount(() => {
                 </p>
               </div>
               <div class="shop-preview-status">
-                <span>Status</span>
-                <strong>Pending</strong>
+                <span>{{ $t('status') }}</span>
+                <strong>{{ $t('pending') }}</strong>
               </div>
             </article>
 
@@ -720,7 +786,7 @@ onBeforeUnmount(() => {
                 <input
                   ref="shopImageInputRef"
                   type="file"
-                  accept="image/png,image/jpeg,image/webp"
+                  accept="image/*"
                   class="hidden-file-input"
                   @change="onShopImageChange"
                 />
@@ -737,66 +803,93 @@ onBeforeUnmount(() => {
                     </svg>
                   </div>
                   <div>
-                    <p class="upload-title">Upload shop cover</p>
-                    <p class="upload-sub">Drop an image or click to browse files</p>
+                    <p class="upload-title">{{ $t('uploadShopCover') }}</p>
+                    <p class="upload-sub">{{ $t('dropAnImageOrClickToBrowseFiles') }}</p>
                   </div>
                 </div>
               </label>
 
               <div class="field-grid">
                 <label class="form-field">
-                  <span>Shop Name</span>
+                  <span>{{ $t('shopName3') }}</span>
                   <input
                     v-model="createForm.name"
                     type="text"
-                    placeholder="e.g. Berlin Elite Rentals"
-                  />
-                </label>
-                <label class="form-field">
-                  <span>Address</span>
-                  <input
-                    v-model="createForm.address"
-                    type="text"
-                    placeholder="Street, City, Country"
-                  />
-                </label>
-                <label class="form-field">
-                  <span>Location</span>
-                  <input
-                    v-model="createForm.location"
-                    type="text"
-                    placeholder="City, Country"
-                  />
-                </label>
-                <label class="form-field">
-                  <span>Latitude</span>
-                  <input
-                    v-model="createForm.latitude"
-                    type="number"
-                    step="any"
-                    placeholder="e.g. 11.5564"
-                  />
-                </label>
-                <label class="form-field">
-                  <span>Longitude</span>
-                  <input
-                    v-model="createForm.longitude"
-                    type="number"
-                    step="any"
-                    placeholder="e.g. 104.9282"
+:placeholder="$t('shopNamePlaceholder')"
                   />
                 </label>
                 <label class="form-field full">
-                  <span>Google Map URL</span>
+                  <span>{{ $t('googleMapUrl') }}</span>
                   <input
                     v-model="createForm.map_url"
                     type="url"
-                    placeholder="https://maps.google.com/..."
-                    @blur="onMapUrlBlur"
+                    placeholder="Paste your Google Maps link here"
+                  />
+                  <small v-if="createForm.latitude && createForm.longitude" class="form-helpert">
+                    {{ $t('coordinatesValue', { lat: createForm.latitude, lng: createForm.longitude }) }}
+                  </small>
+                </label>
+                <label class="form-field">
+                  <span>{{ $t('address') }}</span>
+                  <input
+                    v-model="createForm.address"
+                    type="text"
+                    placeholder="Street, building, village"
                   />
                 </label>
                 <label class="form-field">
-                  <span>Phone</span>
+                  <span>{{ $t('provinceCity2') }}</span>
+                  <select v-model="createForm.location" class="province-select">
+                    <option value="" disabled>{{ $t('selectAProvince') }}</option>
+                    <option v-for="p in provinces" :key="p" :value="p">{{ p }}</option>
+                  </select>
+                </label>
+                <label class="form-field">
+                  <span>{{ $t('latitude') }}</span>
+                  <div class="input-with-action">
+                    <input
+                      v-model="createForm.latitude"
+                      type="number"
+                      step="any"
+                      placeholder="Auto"
+                      readonly
+                    />
+                    <button
+                      type="button"
+                      class="gps-btn"
+                      :disabled="detectingLocation"
+                      @click="detectCurrentLocation"
+                      :title="detectingLocation ? $t('detectingLocation') : $t('useMyCurrentLocation')"
+                      :aria-label="$t('useMyCurrentLocation')"
+                    >
+                      <i class="fa-solid fa-crosshairs"></i>
+                    </button>
+                  </div>
+                </label>
+                <label class="form-field">
+                  <span>{{ $t('longitude') }}</span>
+                  <div class="input-with-action">
+                    <input
+                      v-model="createForm.longitude"
+                      type="number"
+                      step="any"
+                      placeholder="Auto"
+                      readonly
+                    />
+                    <button
+                      type="button"
+                      class="gps-btn"
+                      :disabled="detectingLocation"
+                      @click="detectCurrentLocation"
+                      :title="detectingLocation ? $t('detectingLocation') : $t('useMyCurrentLocation')"
+                      :aria-label="$t('useMyCurrentLocation')"
+                    >
+                      <i class="fa-solid fa-crosshairs"></i>
+                    </button>
+                  </div>
+                </label>
+                <label class="form-field">
+                  <span>{{ $t('shopPhone') }}</span>
                   <input
                     v-model="createForm.phone"
                     type="text"
@@ -804,7 +897,7 @@ onBeforeUnmount(() => {
                   />
                 </label>
                 <label class="form-field full">
-                  <span>Description</span>
+                  <span>{{ $t('shopDescription') }}</span>
                   <textarea
                     v-model="createForm.description"
                     rows="4"
@@ -818,36 +911,12 @@ onBeforeUnmount(() => {
           <p v-if="error" class="error-text form-error">{{ error }}</p>
 
           <div class="form-actions">
-            <button type="button" class="ghost-btn" @click="closeCreateModal">
-              Cancel
-            </button>
-            <button type="button" class="primary-btn" @click="createShop">
-              {{ loading ? "Creating..." : "Create Shop" }}
+            <button type="button" class="ghost-btn" @click="closeCreateModal">{{ $t('cancel') }}</button>
+            <button type="button" class="primary-btn" :disabled="loading" @click="createShop">
+              {{ loading ? $t('saving') : $t('createShop') }}
             </button>
           </div>
         </form>
-      </div>
-    </div>
-
-    <div
-      v-if="showSuccessPopup"
-      class="success-toast"
-      role="status"
-      aria-live="polite"
-    >
-      <span class="toast-icon">
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2.2"
-        >
-          <path d="M20 6L9 17l-5-5"></path>
-        </svg>
-      </span>
-      <div class="toast-content">
-        <strong>Success</strong>
-        <p>Your shop was created.</p>
       </div>
     </div>
 
@@ -869,11 +938,9 @@ onBeforeUnmount(() => {
             <line x1="12" y1="16" x2="12.01" y2="16"></line>
           </svg>
         </div>
-        <h3>One Shop Only</h3>
-        <p>You can only create one shop per account.</p>
-        <button class="alert-btn" @click="showSingleShopAlert = false">
-          OK
-        </button>
+        <h3>{{ $t('oneShopOnly') }}</h3>
+        <p>{{ $t('youCanOnlyCreateOneShopPerAccount') }}</p>
+        <button class="alert-btn" @click="showSingleShopAlert = false">{{ $t('ok') }}</button>
       </div>
     </div>
   </div>

@@ -192,28 +192,25 @@ class VehicleController extends Controller
 
     public function index(Request $request)
     {
-        // Debug logging
         $shopId = $request->query('shop_id');
-        \Illuminate\Support\Facades\Log::info('Vehicle index request - shop_id param: ' . ($shopId ?? 'null'));
 
         $query = null;
         if ($shopId) {
             $query = $this->ratingAwareVehicleQuery()->where('shop_id', $shopId);
-            \Illuminate\Support\Facades\Log::info('Filtering vehicles by shop_id: ' . $shopId);
         } else {
             // Return all vehicles for all users (including shop owners)
             $query = $this->ratingAwareVehicleQuery();
-            \Illuminate\Support\Facades\Log::info('No shop_id provided, returning all vehicles');
         }
 
-        return VehicleResource::collection($query->paginate(15));
+        return VehicleResource::collection($query->paginate(min(max((int) $request->query('per_page', 15), 1), 500)));
     }
 
     public function store(Request $request)
     {
-        // Log all request data for debugging
-        Log::info('=== Vehicle Store Request ===');
-        Log::info('Request all data:', $request->all());
+        $user = $request->user();
+        if (!$user || !in_array($user->role, ['admin', 'shop_owner'], true)) {
+            return response()->json(['message' => 'Only shop owners can add vehicles.'], 403);
+        }
 
         $request->merge($this->normalizeVehicleRequestData($request->all()));
         
@@ -233,15 +230,15 @@ class VehicleController extends Controller
 
         $data = $request->all();
         
-        // Get authenticated user's shop and automatically assign shop_id
-        $user = $request->user();
+        // Shop owners may only add vehicles to a shop they own.
         $shopId = $data['shop_id'] ?? null;
-        
-        // If no shop_id provided or user is authenticated, try to get their shop
-        if (!$shopId && $user) {
-            $userShop = \App\Models\Shop::where('owner_id', $user->id)->first();
-            if ($userShop) {
-                $shopId = $userShop->id;
+        if ($user->role !== 'admin') {
+            $ownedShopIds = \App\Models\Shop::where('owner_id', $user->id)->pluck('id')->map(fn ($id) => (int) $id)->all();
+            if (empty($ownedShopIds)) {
+                return response()->json(['message' => 'Please create your shop before adding vehicles.'], 422);
+            }
+            if (!$shopId || !in_array((int) $shopId, $ownedShopIds, true)) {
+                $shopId = $ownedShopIds[0];
             }
         }
         
@@ -290,8 +287,6 @@ class VehicleController extends Controller
         if ($this->vehicleHasColumn('photos')) {
             $vehicleData['photos'] = json_encode(array_values($photosData));
         }
-
-        Log::info('Vehicle data to create:', $vehicleData);
 
         $vehicleData = $this->filterVehicleDataBySchema($vehicleData);
 
@@ -362,8 +357,13 @@ class VehicleController extends Controller
         $plateValue = $data['plate'] ?? $existingPlate;
 
         // Map frontend fields to database fields
+        $targetShopId = $data['shop_id'] ?? $vehicle->shop_id;
+        if ($user && $user->role !== 'admin' && !in_array((int) $targetShopId, array_map('intval', $userShopIds ?? []), true)) {
+            $targetShopId = $vehicle->shop_id;
+        }
+
         $vehicleData = [
-            'shop_id' => $data['shop_id'] ?? $vehicle->shop_id,
+            'shop_id' => $targetShopId,
             'type' => $data['category'] ?? $data['type'] ?? $vehicle->type,
             'brand' => $data['brand'] ?? $vehicle->brand,
             'model' => $resolvedModel,

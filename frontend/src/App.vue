@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import SplashScreen from './components/SplashScreen.vue'
 import LocationPrompt from './components/LocationPrompt.vue'
+import ToastStack from './components/ToastStack.vue'
 import { hasLocationAccess, saveLocationAccess } from './utils/locationAccess'
 
 const router = useRouter()
@@ -14,20 +15,57 @@ const locationGranted = ref(false)
 const requestingLocation = ref(false)
 const locationError = ref('')
 
+// Remember "Cancel" for the rest of the browser session so the prompt
+// doesn't reappear on every page load. Page buttons can still open it.
+const PROMPT_DISMISSED_KEY = 'location_prompt_dismissed'
+const wasPromptDismissed = () => {
+  try { return sessionStorage.getItem(PROMPT_DISMISSED_KEY) === '1' } catch { return false }
+}
+
 const syncLocationFromStorage = () => {
   locationGranted.value = hasLocationAccess()
+}
+
+// Detect a reload that was triggered by a language switch so the splash
+// screen can be skipped and the new language appears instantly.
+const isLanguageSwitchReload = () => {
+  try {
+    if (sessionStorage.getItem('lang_switch_reload') === '1') {
+      sessionStorage.removeItem('lang_switch_reload')
+      return true
+    }
+  } catch {
+    // Session storage unavailable — splash will play once, that's fine.
+  }
+  return false
 }
 
 onMounted(() => {
   locationGranted.value = hasLocationAccess()
   window.addEventListener('location-access-updated', syncLocationFromStorage)
 
+  if (isLanguageSwitchReload()) {
+    // Language-switch reloads skip the splash (and the location re-prompt)
+    // so switching languages feels instant.
+    showSplash.value = false
+    return
+  }
+
+  // The splash plays once per browser session, not on every refresh.
+  let seenSplash = false
+  try {
+    seenSplash = sessionStorage.getItem('splash_seen') === '1'
+    sessionStorage.setItem('splash_seen', '1')
+  } catch {
+    // Session storage unavailable — play the splash.
+  }
+
   setTimeout(() => {
     showSplash.value = false
-    if (!locationGranted.value) {
+    if (!locationGranted.value && !wasPromptDismissed()) {
       setTimeout(() => openLocationPrompt(), 300)
     }
-  }, 2500)
+  }, seenSplash ? 0 : 1800)
 })
 
 onBeforeUnmount(() => {
@@ -82,6 +120,7 @@ const handleAllowLocation = () => {
 
 const handleCloseLocation = () => {
   showLocationPrompt.value = false
+  try { sessionStorage.setItem(PROMPT_DISMISSED_KEY, '1') } catch { /* storage unavailable */ }
 }
 
 const openLocationPrompt = () => {
@@ -89,10 +128,8 @@ const openLocationPrompt = () => {
   showLocationPrompt.value = true
 }
 
-const showGlobalBackButton = computed(() => {
-  if (showSplash.value) return false
-  return route.path === '/login' || route.path === '/register'
-})
+// Login and Register have their own Back link (AuthShell), so the floating one is no longer needed.
+const showGlobalBackButton = computed(() => false)
 
 const getFallbackRoute = () => {
   try {
@@ -122,7 +159,10 @@ const goBack = () => {
 
 <template>
   <div id="app">
-    <SplashScreen :show="showSplash" :location-required="!locationGranted" />
+    <SplashScreen :show="showSplash" :location-required="false" />
+
+    <!-- One app-wide toast area so every role gets the same notifications. -->
+    <ToastStack />
 
     <LocationPrompt
       :show="showLocationPrompt"
@@ -149,7 +189,7 @@ const goBack = () => {
       <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M15 6l-6 6 6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
       </svg>
-      <span>Back</span>
+      <span>{{ $t('back') }}</span>
     </button>
   </div>
 </template>

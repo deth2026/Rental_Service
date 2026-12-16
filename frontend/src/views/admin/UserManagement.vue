@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useAdminStore } from '../../stores/adminStore.js'
 import { useToast } from '../../composables/useToast.js'
 import ConfirmModal from '../../components/ConfirmModal.vue'
@@ -11,6 +12,7 @@ const admin = useAdminStore()
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
+const { t } = useI18n()
 
 const page = ref(1)
 const perPage = 8
@@ -22,6 +24,8 @@ const createForm = ref({ name: '', email: '', phone: '', role: 'customer', passw
 const isCreating = ref(false)
 const isUpdating = ref(false)
 const togglingUserId = ref(null)
+const showBlockConfirm = ref(false)
+const blockTarget = ref(null)
 const deletingUserId = ref(null)
 
 const showView = ref(false)
@@ -36,16 +40,20 @@ const currentUserId = computed(() => Number(currentUser.value?.id || 0))
 
 const todayKey = () => new Date().toISOString().slice(0, 10)
 
+// Active = verified and not blocked (real flags from the API, no invented numbers).
+const isActiveUser = (u) => Boolean(u?.is_verified) && !Boolean(u?.is_blocked)
+
 const totals = computed(() => {
   const users = admin.state.users || []
-  const activeUsers = users.filter((u) => {
-    const rawStatus = String(u.status || '').toUpperCase()
-    if (rawStatus) return rawStatus === 'ACTIVE'
-    return Boolean(u.is_verified)
-  }).length
+  const activeUsers = users.filter(isActiveUser).length
   const joinedToday = users.filter((u) => String(u.created_at || '').slice(0, 10) === todayKey()).length
-  return { activeUsers, joinedToday }
+  const activeRate = users.length ? Math.round((activeUsers / users.length) * 100) : 0
+  return { activeUsers, joinedToday, activeRate, total: users.length }
 })
+
+const usersTrend = computed(() => Number(admin.trends.users || 0))
+const showUsersTrend = computed(() => admin.hasTrend('users'))
+const trendLabel = (value) => `${value > 0 ? '+' : ''}${value}%`
 
 const query = computed(() => String(route.query.q || '').trim().toLowerCase())
 
@@ -57,7 +65,20 @@ const canViewProfile = (user) => {
 const showRoleMenu = ref(false)
 const showStatusMenu = ref(false)
 const selectedRole = ref('')
-const selectedStatus = ref('')
+// ?status=active|unverified|blocked preselects the status filter (used by the dashboard's "Needs your attention" links).
+const USER_STATUSES = ['ACTIVE', 'UNVERIFIED', 'BLOCKED']
+const statusFromQuery = (value) => {
+  const status = String(value || '').trim().toUpperCase()
+  return USER_STATUSES.includes(status) ? status : ''
+}
+const selectedStatus = ref(statusFromQuery(route.query.status))
+watch(
+  () => route.query.status,
+  (value) => {
+    const status = statusFromQuery(value)
+    if (status) selectedStatus.value = status
+  }
+)
 
 const closeFilterMenus = () => {
   showRoleMenu.value = false
@@ -132,13 +153,15 @@ const statusBadgeClass = (status) => {
   const value = String(status || '').toUpperCase()
   if (value === 'ACTIVE') return 'badge badge-green'
   if (value === 'BLOCKED') return 'badge badge-red'
+  if (value === 'UNVERIFIED') return 'badge badge-yellow'
   return 'badge'
 }
 
-const statusText = (user) => {
-  const raw = String(user?.status || '').trim()
-  if (raw) return raw.toUpperCase()
-  return user?.is_verified ? 'ACTIVE' : 'PENDING'
+// Status key derived only from the real is_blocked / is_verified flags.
+// Function declaration (hoisted): the filtered list can be evaluated during setup.
+function statusText(user) {
+  if (user?.is_blocked) return 'BLOCKED'
+  return user?.is_verified ? 'ACTIVE' : 'UNVERIFIED'
 }
 
 const statusClass = (user) => statusBadgeClass(statusText(user))
@@ -155,10 +178,10 @@ const roleLabel = (value) => {
 
 const statusLabel = (value) => {
   const s = String(value || '').trim().toUpperCase()
-  if (!s) return 'Any Status'
-  if (s === 'ACTIVE') return 'Active'
-  if (s === 'PENDING') return 'Pending'
-  if (s === 'BLOCKED') return 'Blocked'
+  if (!s) return t('adminPanel.users.anyStatus')
+  if (s === 'ACTIVE') return t('adminPanel.users.statusActive')
+  if (s === 'UNVERIFIED') return t('adminPanel.users.statusUnverified')
+  if (s === 'BLOCKED') return t('adminPanel.users.statusBlocked')
   return s.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (m) => m.toUpperCase())
 }
 
@@ -202,7 +225,7 @@ const statusOptions = computed(() => {
     statuses.push(s)
   })
 
-  const preferred = ['ACTIVE', 'PENDING', 'BLOCKED']
+  const preferred = ['ACTIVE', 'UNVERIFIED', 'BLOCKED']
   const orderIndex = (s) => {
     const idx = preferred.indexOf(s)
     return idx === -1 ? 999 : idx
@@ -226,8 +249,8 @@ const selectedUserRoleLabel = computed(() => {
 })
 const selectedUserRoleClass = computed(() => roleBadgeClass(selectedUser.value?.role))
 const selectedUserStatusLabel = computed(() => {
-  if (!selectedUser.value) return 'Status unavailable'
-  return statusText(selectedUser.value)
+  if (!selectedUser.value) return '—'
+  return statusLabel(statusText(selectedUser.value))
 })
 const selectedUserJoinedLabel = computed(() => {
   if (!selectedUser.value) return '—'
@@ -384,23 +407,52 @@ const submitCreate = async () => {
   }
 }
 
-const toggleBlock = async (user) => {
+const toggleVerify = async (user) => {
   if (!user?.id || togglingUserId.value) return
-  if (isSelf(user)) {
-    toast.warning('You cannot block/unverify your own account.')
-    return
-  }
+  if (isSelf(user)) return
   try {
     togglingUserId.value = user.id
     const next = !Boolean(user.is_verified)
-    await admin.updateUser(user.id, { is_verified: next, status: next ? 'active' : 'blocked' })
-    toast.success(next ? 'User verified.' : 'User unverified.')
+    await admin.updateUser(user.id, { is_verified: next })
+    toast.success(next ? t('adminPanel.users.verifiedToast') : t('adminPanel.users.unverifiedToast'))
   } catch (err) {
-    toast.error(err?.response?.data?.message || err?.message || 'Failed to update user.')
+    toast.error(err?.response?.data?.message || err?.message || t('adminPanel.users.updateFailed'))
   } finally {
     togglingUserId.value = null
   }
 }
+
+const setBlocked = async (user, blocked) => {
+  if (!user?.id || togglingUserId.value) return
+  if (isSelf(user)) return
+  try {
+    togglingUserId.value = user.id
+    await admin.updateUser(user.id, { is_blocked: blocked })
+    toast.success(blocked ? t('adminPanel.users.blockedToast') : t('adminPanel.users.unblockedToast'))
+  } catch (err) {
+    toast.error(err?.response?.data?.message || err?.message || t('adminPanel.users.updateFailed'))
+  } finally {
+    togglingUserId.value = null
+  }
+}
+
+const requestBlock = (user) => {
+  if (!user?.id || isSelf(user)) return
+  blockTarget.value = user
+  showBlockConfirm.value = true
+}
+
+const blockMessage = computed(() =>
+  t('adminPanel.users.blockConfirmMessage', { name: String(blockTarget.value?.name || '').trim() || `#${blockTarget.value?.id || ''}` })
+)
+
+const confirmBlock = async () => {
+  const user = blockTarget.value
+  blockTarget.value = null
+  if (user) await setBlocked(user, true)
+}
+
+const retryLoad = () => admin.load({ force: true }).catch(() => { })
 
 const openView = (user) => {
   if (!canViewProfile(user)) return
@@ -508,26 +560,33 @@ watch(
   <section class="admin-page" @click="closeFilterMenus">
     <header class="page-head">
       <div>
-        <h1 class="page-title">User Management</h1>
-        <p class="page-subtitle">Manage platform participants, monitor activity, and regulate access.</p>
+        <h1 class="page-title">{{ $t('userManagement') }}</h1>
+        <p class="page-subtitle">{{ $t('managePlatformParticipantsMonitorActivityAndRegulateAccess') }}</p>
       </div>
       <div class="head-actions">
         <button type="button" class="btn btn-primary" @click="openCreate">
           <i class="fa-solid fa-user-plus" aria-hidden="true"></i>
-          <span>Create User</span>
+          <span>{{ $t('createUser') }}</span>
         </button>
       </div>
     </header>
+
+    <div v-if="admin.loadError" class="admin-state-banner" role="alert">
+      <span>{{ $t('adminPanel.common.loadFailed', { error: admin.loadError }) }}</span>
+      <button type="button" class="btn btn-ghost" :disabled="admin.isLoading" @click="retryLoad">{{ $t('adminPanel.common.retry') }}</button>
+    </div>
 
     <div class="split-stats">
       <section class="card stat-wide">
         <div class="wide-stat">
           <div>
-            <div class="stat-label">TOTAL ACTIVE USERS</div>
+            <div class="stat-label">{{ $t('totalActiveUsers') }}</div>
             <div class="wide-value">
               <CountUp :value="Number(totals.activeUsers || 0)" :formatter="(n) => admin.formatted.fmtNumber(n)" />
             </div>
-            <div class="stat-trend trend-up"><span>+{{ Math.max(0, admin.trends.users) }}%</span></div>
+            <div v-if="showUsersTrend" class="stat-trend" :class="usersTrend < 0 ? 'trend-down' : 'trend-up'">
+              <span>{{ trendLabel(usersTrend) }}</span>
+            </div>
           </div>
           <div class="stat-icon tint-cyan" aria-hidden="true"><i class="fa-solid fa-user-group"></i></div>
         </div>
@@ -536,11 +595,10 @@ watch(
       <section class="card stat-wide">
         <div class="wide-stat">
           <div>
-            <div class="stat-label">NEWLY JOINED TODAY</div>
+            <div class="stat-label">{{ $t('newlyJoinedToday') }}</div>
             <div class="wide-value">
               <CountUp :value="Number(totals.joinedToday || 0)" :formatter="(n) => admin.formatted.fmtNumber(n)" />
             </div>
-            <div class="stat-trend trend-up"><span>+8</span></div>
           </div>
           <div class="stat-icon tint-green" aria-hidden="true"><i class="fa-solid fa-user-check"></i></div>
         </div>
@@ -550,8 +608,8 @@ watch(
     <section class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">User List</h2>
-          <p class="card-subtitle"><strong>94%</strong> Active Rate</p>
+          <h2 class="card-title">{{ $t('userList') }}</h2>
+          <p class="card-subtitle"><strong>{{ totals.activeRate }}%</strong> {{ $t('activeRate') }}</p>
         </div>
         <div class="filters">
           <button
@@ -603,15 +661,21 @@ watch(
         <table class="data-table">
           <thead>
             <tr>
-              <th>USER DETAILS</th>
-              <th>EMAIL</th>
-              <th>DATE JOINED</th>
-              <th>ROLE</th>
-              <th>STATUS</th>
-              <th class="actions">ACTIONS</th>
+              <th>{{ $t('userDetails') }}</th>
+              <th>{{ $t('email2') }}</th>
+              <th>{{ $t('dateJoined') }}</th>
+              <th>{{ $t('role2') }}</th>
+              <th>{{ $t('status2') }}</th>
+              <th class="actions">{{ $t('actions2') }}</th>
             </tr>
           </thead>
           <tbody>
+            <tr v-if="admin.isLoading && !pagedUsers.length">
+              <td colspan="6" class="admin-state-loading">{{ $t('adminPanel.common.loading') }}</td>
+            </tr>
+            <tr v-else-if="!pagedUsers.length">
+              <td colspan="6" class="admin-state-loading">{{ $t('adminPanel.users.noUsers') }}</td>
+            </tr>
             <tr v-for="user in pagedUsers" :key="user.id">
               <td class="shop-cell">
                 <span class="user-bubble" aria-hidden="true">
@@ -627,7 +691,7 @@ watch(
                 <div class="shop-meta">
                   <div class="shop-name">
                     {{ user.name }}
-                    <span v-if="isSelf(user)" class="badge badge-blue" style="margin-left:8px;">YOU</span>
+                    <span v-if="isSelf(user)" class="badge badge-blue">{{ $t('you') }}</span>
                   </div>
                   <div class="shop-id">ID: {{ user.id }}</div>
                 </div>
@@ -635,17 +699,24 @@ watch(
               <td class="muted">{{ user.email }}</td>
               <td>{{ String(user.created_at || '').slice(0, 10) }}</td>
               <td><span :class="roleBadgeClass(user.role)">{{ String(user.role || '').toUpperCase() }}</span></td>
-              <td><span :class="statusClass(user)">{{ statusText(user) }}</span></td>
+              <td><span :class="statusClass(user)">{{ statusLabel(statusText(user)) }}</span></td>
               <td class="actions">
-                <button v-if="canViewProfile(user)" type="button" class="icon-action" title="View" @click="openView(user)"><i class="fa-regular fa-eye"></i></button>
-                <button v-if="!isAdminRole(user)" type="button" class="icon-action" title="Edit" :disabled="isUpdating || togglingUserId === user.id || deletingUserId === user.id" @click="openEdit(user)"><i
-                    class="fa-regular fa-pen-to-square"></i></button>
-                <button v-if="!isAdminRole(user)" type="button" class="icon-action" title="Delete" :disabled="isSelf(user) || deletingUserId === user.id || isUpdating" @click="requestDelete(user)"><i
-                    class="fa-regular fa-trash-can"></i></button>
-                <button v-if="statusText(user) === 'BLOCKED'" type="button" class="btn btn-soft" :disabled="isSelf(user) || togglingUserId === user.id || deletingUserId === user.id"
-                  @click="toggleBlock(user)">
-                  {{ togglingUserId === user.id ? 'Processing...' : 'Unblock/Verify' }}
-                </button>
+                <button v-if="canViewProfile(user)" type="button" class="icon-action" :title="$t('view')" :aria-label="$t('view')" @click="openView(user)"><i class="fa-regular fa-eye" aria-hidden="true"></i></button>
+                <button v-if="!isAdminRole(user)" type="button" class="icon-action" :title="$t('edit')" :aria-label="$t('edit')" :disabled="isUpdating || togglingUserId === user.id || deletingUserId === user.id" @click="openEdit(user)"><i
+                    class="fa-regular fa-pen-to-square" aria-hidden="true"></i></button>
+                <button v-if="!isSelf(user)" type="button" class="icon-action"
+                  :title="user.is_verified ? $t('adminPanel.users.unverify') : $t('adminPanel.users.verify')"
+                  :aria-label="user.is_verified ? $t('adminPanel.users.unverify') : $t('adminPanel.users.verify')"
+                  :disabled="togglingUserId === user.id || deletingUserId === user.id" @click="toggleVerify(user)"><i
+                    :class="user.is_verified ? 'fa-solid fa-user-xmark' : 'fa-solid fa-user-check'" aria-hidden="true"></i></button>
+                <button v-if="!isSelf(user)" type="button" class="icon-action"
+                  :title="user.is_blocked ? $t('adminPanel.users.unblock') : $t('adminPanel.users.block')"
+                  :aria-label="user.is_blocked ? $t('adminPanel.users.unblock') : $t('adminPanel.users.block')"
+                  :disabled="togglingUserId === user.id || deletingUserId === user.id"
+                  @click="user.is_blocked ? setBlocked(user, false) : requestBlock(user)"><i
+                    :class="user.is_blocked ? 'fa-solid fa-lock-open' : 'fa-solid fa-ban'" aria-hidden="true"></i></button>
+                <button v-if="!isAdminRole(user)" type="button" class="icon-action" :title="$t('delete')" :aria-label="$t('delete')" :disabled="isSelf(user) || deletingUserId === user.id || isUpdating" @click="requestDelete(user)"><i
+                    class="fa-regular fa-trash-can" aria-hidden="true"></i></button>
               </td>
             </tr>
           </tbody>
@@ -658,9 +729,9 @@ watch(
           {{ admin.formatted.fmtNumber(filteredUsers.length) }} USERS
         </div>
         <div class="pager">
-          <button type="button" class="pager-btn" :disabled="page === 1" @click="page -= 1">‹</button>
+          <button type="button" class="pager-btn" :aria-label="$t('adminPanel.common.prevPage')" :disabled="page === 1" @click="page -= 1">‹</button>
           <button type="button" class="pager-btn is-active">{{ page }}</button>
-          <button type="button" class="pager-btn" :disabled="page === totalPages" @click="page += 1">›</button>
+          <button type="button" class="pager-btn" :aria-label="$t('adminPanel.common.nextPage')" :disabled="page === totalPages" @click="page += 1">›</button>
         </div>
       </div>
     </section>
@@ -675,11 +746,11 @@ watch(
       <div class="modal modal--profile">
         <div class="modal-head">
           <div>
-            <div class="modal-title">User Details</div>
-            <div class="modal-sub">Read-only profile snapshot</div>
+            <div class="modal-title">{{ $t('userDetails2') }}</div>
+            <div class="modal-sub">{{ $t('readOnlyProfileSnapshot') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeView"><i
-              class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeView"><i
+              class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
         <div class="modal-body">
           <div class="user-details">
@@ -703,29 +774,29 @@ watch(
             </div>
             <div class="detail-grid">
               <div class="detail-row">
-                <span class="detail-label">Email</span>
+                <span class="detail-label">{{ $t('email3') }}</span>
                 <span class="detail-value">{{ selectedUserEmailLabel }}</span>
               </div>
               <div class="detail-row">
-                <span class="detail-label">Phone</span>
+                <span class="detail-label">{{ $t('shopPhone') }}</span>
                 <span class="detail-value">{{ selectedUserPhoneLabel }}</span>
               </div>
               <div class="detail-row">
-                <span class="detail-label">Role</span>
+                <span class="detail-label">{{ $t('role') }}</span>
                 <span class="detail-value detail-value--badge" :class="selectedUserRoleClass">
                   {{ selectedUserRoleLabel }}
                 </span>
               </div>
               <div class="detail-row">
-                <span class="detail-label">Status</span>
+                <span class="detail-label">{{ $t('status') }}</span>
                 <span class="detail-value">{{ selectedUserStatusLabel }}</span>
               </div>
               <div class="detail-row">
-                <span class="detail-label">Joined</span>
+                <span class="detail-label">{{ $t('joined') }}</span>
                 <span class="detail-value">{{ selectedUserJoinedLabel }}</span>
               </div>
               <div class="detail-row">
-                <span class="detail-label">Last updated</span>
+                <span class="detail-label">{{ $t('lastUpdated') }}</span>
                 <span class="detail-value">{{ selectedUserUpdatedLabel }}</span>
               </div>
             </div>
@@ -737,7 +808,7 @@ watch(
     <section class="grid-2 wide">
       <section class="card">
         <div class="card-head">
-          <h2 class="card-title">User Registration Trends</h2>
+          <h2 class="card-title">{{ $t('userRegistrationTrends') }}</h2>
         </div>
         <div class="chart-bars small" :class="{ animated }">
           <div v-for="point in registrationSeries" :key="point.key" class="bar-col">
@@ -752,7 +823,7 @@ watch(
 
       <section class="card">
         <div class="card-head">
-          <h2 class="card-title">Role Distribution</h2>
+          <h2 class="card-title">{{ $t('roleDistribution') }}</h2>
         </div>
         <div class="fleet-list">
           <div v-for="row in roleDistribution" :key="row.key" class="fleet-row">
@@ -767,14 +838,6 @@ watch(
             </div>
           </div>
         </div>
-
-        <div class="platform-health">
-          <div class="health-dot" aria-hidden="true"></div>
-          <div>
-            <div class="muted small">PLATFORM HEALTH</div>
-            <div class="health-text">System security is stable</div>
-          </div>
-        </div>
       </section>
     </section>
 
@@ -782,43 +845,44 @@ watch(
       <div class="modal">
         <div class="modal-head">
           <div>
-            <div class="modal-title">Create User</div>
-            <div class="modal-sub">Add a new platform user.</div>
+            <div class="modal-title">{{ $t('createUser') }}</div>
+            <div class="modal-sub">{{ $t('addANewPlatformUser') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeCreate"><i
-              class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeCreate"><i
+              class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
 
         <div class="modal-body form-grid">
           <label class="field">
-            <span class="field-label">Full Name</span>
-            <input v-model="createForm.name" type="text" placeholder="e.g. Marcus Weber" />
+            <span class="field-label">{{ $t('fullName2') }}</span>
+            <input v-model="createForm.name" type="text" :placeholder="$t('adminPanel.users.namePlaceholder')" />
           </label>
           <label class="field">
-            <span class="field-label">Email</span>
+            <span class="field-label">{{ $t('email3') }}</span>
             <input v-model="createForm.email" type="email" placeholder="name@example.com" />
           </label>
           <label class="field">
-            <span class="field-label">Phone</span>
+            <span class="field-label">{{ $t('shopPhone') }}</span>
             <input v-model="createForm.phone" type="text" placeholder="+855..." />
           </label>
           <label class="field">
-            <span class="field-label">Role</span>
+            <span class="field-label">{{ $t('role') }}</span>
             <select v-model="createForm.role">
-              <option value="customer">customer</option>
-              <option value="admin">admin</option>
-              <option value="shop_owner">shop_owner</option>
-              <option value="shop_staff">shop_staff</option>
+              <option value="customer">{{ $t('customer3') }}</option>
+              <option value="admin">{{ $t('admin2') }}</option>
+              <option value="shop_owner">{{ $t('shopOwner4') }}</option>
+              <option value="shop_staff">{{ $t('shopStaff') }}</option>
             </select>
           </label>
           <label class="field">
-            <span class="field-label">Password</span>
-            <input v-model="createForm.password" type="password" placeholder="Strong password" />
+            <span class="field-label">{{ $t('password') }}</span>
+            <input v-model="createForm.password" type="password" autocomplete="new-password" :placeholder="$t('adminPanel.users.passwordHint')" />
+            <small class="muted">{{ $t('adminPanel.users.passwordHint') }}</small>
           </label>
         </div>
 
         <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" :disabled="isCreating" @click="closeCreate">Cancel</button>
+          <button type="button" class="btn btn-ghost" :disabled="isCreating" @click="closeCreate">{{ $t('cancel') }}</button>
           <button type="button" class="btn btn-primary" :disabled="isCreating" @click="submitCreate">
             {{ isCreating ? 'Creating...' : 'Create' }}
           </button>
@@ -830,38 +894,43 @@ watch(
       <div class="modal">
         <div class="modal-head">
           <div>
-            <div class="modal-title">Edit User</div>
-            <div class="modal-sub">Update user profile and role.</div>
+            <div class="modal-title">{{ $t('editUser') }}</div>
+            <div class="modal-sub">{{ $t('updateUserProfileAndRole') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeEdit"><i
-              class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeEdit"><i
+              class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
 
 
         <div class="modal-body form-grid">
           <label class="field">
-            <span class="field-label">Full Name</span>
+            <span class="field-label">{{ $t('fullName2') }}</span>
             <input v-model="editForm.name" type="text" />
           </label>
           <label class="field">
-            <span class="field-label">Phone</span>
+            <span class="field-label">{{ $t('shopPhone') }}</span>
             <input v-model="editForm.phone" type="text" />
           </label>
           <label class="field">
-            <span class="field-label">Role</span>
-            <input v-model="editForm.role" type="text" />
+            <span class="field-label">{{ $t('role') }}</span>
+            <select v-model="editForm.role">
+              <option value="customer">{{ $t('customer3') }}</option>
+              <option value="admin">{{ $t('admin2') }}</option>
+              <option value="shop_owner">{{ $t('shopOwner4') }}</option>
+              <option value="shop_staff">{{ $t('shopStaff') }}</option>
+            </select>
           </label>
           <label class="field">
-            <span class="field-label">Verified</span>
+            <span class="field-label">{{ $t('verified') }}</span>
             <select v-model="editForm.is_verified">
-              <option :value="true">Yes</option>
-              <option :value="false">No</option>
+              <option :value="true">{{ $t('yes') }}</option>
+              <option :value="false">{{ $t('no') }}</option>
             </select>
           </label>
         </div>
 
         <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" :disabled="isUpdating" @click="closeEdit">Cancel</button>
+          <button type="button" class="btn btn-ghost" :disabled="isUpdating" @click="closeEdit">{{ $t('cancel') }}</button>
           <button type="button" class="btn btn-primary" :disabled="isUpdating" @click="submitEdit">
             {{ isUpdating ? 'Saving...' : 'Save Changes' }}
           </button>
@@ -871,6 +940,10 @@ watch(
 
     <ConfirmModal v-model="showDeleteConfirm" title="Delete User" :message="deleteMessage" cancel-text="Cancel"
       confirm-text="Yes" variant="danger" @confirm="confirmDelete" />
+
+    <ConfirmModal v-model="showBlockConfirm" :title="$t('adminPanel.users.blockConfirmTitle')" :message="blockMessage"
+      :helper-text="$t('adminPanel.users.blockConfirmHelper')" :cancel-text="$t('cancel')"
+      :confirm-text="$t('adminPanel.users.block')" variant="warning" @confirm="confirmBlock" @cancel="blockTarget = null" />
   </section>
 </template>
 
@@ -922,7 +995,7 @@ watch(
 .user-details__meta {
   display: flex;
   gap: 0.75rem;
-  color: #6b7280;
+  color: #64748b;
   font-size: 0.85rem;
   flex-wrap: wrap;
 }
@@ -955,7 +1028,7 @@ watch(
 .detail-value {
   font-size: 1rem;
   font-weight: 600;
-  color: #111827;
+  color: #0f172a;
 }
 
 .detail-value--badge {
@@ -984,7 +1057,7 @@ watch(
   width: 64px;
   height: 64px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
   color: white;
   display: flex;
   align-items: center;
@@ -1034,14 +1107,14 @@ watch(
 }
 
 .detail-item span.badge-active {
-  color: #10b981;
+  color: #16a34a;
 }
 
 .detail-item span.badge-blocked {
-  color: #ef4444;
+  color: #dc2626;
 }
 
 .detail-item span.badge-pending {
-  color: #f59e0b;
+  color: #d97706;
 }
 </style>

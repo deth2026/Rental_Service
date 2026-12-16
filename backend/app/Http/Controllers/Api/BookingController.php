@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Booking;
+use App\Models\Shop;
 use App\Models\Vehicle;
 use App\Services\NotificationService;
 use Illuminate\Http\Request;
@@ -19,6 +20,35 @@ class BookingController extends Controller
         'confirmed',
         'paid',
     ];
+
+    private const CUSTOMER_CREATE_STATUSES = ['pending', 'pending_payment'];
+
+    private function isAdmin($user): bool
+    {
+        return $user && $user->role === 'admin';
+    }
+
+    private function ownsBookingShop($user, Booking $booking): bool
+    {
+        if (!$user) {
+            return false;
+        }
+
+        $shopIds = Shop::where('owner_id', $user->id)->pluck('id')->map(fn ($id) => (int) $id)->all();
+        if (empty($shopIds)) {
+            return false;
+        }
+
+        $booking->loadMissing('vehicle');
+
+        return in_array((int) $booking->shop_id, $shopIds, true)
+            || in_array((int) ($booking->vehicle?->shop_id), $shopIds, true);
+    }
+
+    private function isBookingCustomer($user, Booking $booking): bool
+    {
+        return $user && (int) $booking->user_id === (int) $user->id;
+    }
 
     private function normalizeNullableString(mixed $value): ?string
     {
@@ -90,6 +120,7 @@ class BookingController extends Controller
                 'start_date',
                 'total_days',
                 'rider_details',
+                'contact_phone',
                 'daily_rate',
                 'insurance_fee',
                 'taxes_fee',
@@ -100,6 +131,13 @@ class BookingController extends Controller
             ]), $request->all())
             : $request->all();
         $data['user_id'] = $booking?->user_id ?? Auth::id();
+
+        if (!array_key_exists('contact_phone', $data) && array_key_exists('phone_number', $data)) {
+            $data['contact_phone'] = $data['phone_number'];
+        }
+        if (array_key_exists('contact_phone', $data)) {
+            $data['contact_phone'] = $this->normalizeNullableString($data['contact_phone']);
+        }
 
         if (array_key_exists('rider_details', $data)) {
             $data['rider_details'] = $this->normalizeNullableString($data['rider_details']);
@@ -196,6 +234,7 @@ class BookingController extends Controller
             'start_date' => $isStatusUpdate ? 'nullable|date' : 'required|date',
             'total_days' => $isStatusUpdate ? 'nullable|integer|min:1' : 'required|integer|min:1',
             'rider_details' => 'nullable|string|max:255',
+            'contact_phone' => 'nullable|string|max:30',
             'daily_rate' => 'nullable|numeric|min:0',
             'insurance_fee' => 'nullable|numeric|min:0',
             'taxes_fee' => 'nullable|numeric|min:0',
@@ -220,7 +259,20 @@ class BookingController extends Controller
         $query = Booking::with(['vehicle', 'user', 'shop', 'payment'])
             ->orderBy('created_at', 'desc');
 
-        if ($user && $user->role === 'shop_owner') {
+        if ($user && $user->role !== 'admin' && $user->role !== 'shop_owner') {
+            // Customers: availability data for one shop (no personal details), or their own bookings.
+            if ($request->filled('shop_id')) {
+                // setEagerLoads([]): the model's $with would otherwise attach the customer.
+                $occupancy = Booking::query()->setEagerLoads([])
+                    ->where('shop_id', (int) $request->query('shop_id'))
+                    ->whereNotIn('status', ['completed', 'cancelled', 'canceled', 'returned'])
+                    ->get(['id', 'vehicle_id', 'shop_id', 'status', 'start_date', 'total_days']);
+
+                return response()->json(['data' => $occupancy]);
+            }
+
+            $query->where('user_id', $user->id);
+        } elseif ($user && $user->role === 'shop_owner') {
             $shopIds = \App\Models\Shop::where('owner_id', $user->id)->pluck('id');
 
             if ($shopIds->isEmpty()) {
@@ -249,7 +301,7 @@ class BookingController extends Controller
             }
         }
 
-        return response()->json($query->paginate(15));
+        return response()->json($query->paginate(min(max((int) $request->query('per_page', 15), 1), 500)));
     }
 
     public function customerBookings()
@@ -307,7 +359,7 @@ class BookingController extends Controller
                     'shop_name' => $shop ? $shop->name : 'N/A',
                     'shop_image' => $shop ? ($shop->img_url_full ?? $shop->img_url ?? '') : '',
                     'start_date' => $booking->start_date,
-                    'end_date' => $booking->start_date ? date('Y-m-d', strtotime($booking->start_date . ' + ' . ($booking->total_days - 1) . ' days')) : null,
+                    'end_date' => $booking->start_date ? date('Y-m-d', strtotime($booking->start_date . ' + ' . ((int) $booking->total_days) . ' days')) : null,
                     'total_price' => $booking->total_price,
                     'status' => $booking->status,
                     'payment_status' => $booking->payment?->payment_status ?? 'pending',
@@ -317,6 +369,8 @@ class BookingController extends Controller
                     'image' => $vehicleImage,
                     'total_days' => $booking->total_days,
                     'daily_rate' => $booking->daily_rate,
+                    'created_at' => $booking->created_at,
+                    'contact_phone' => $booking->contact_phone,
                 'status_logs' => $statusLogs,
                 'rating' => $booking->rating ? [
                     'id' => $booking->rating->id,
@@ -329,7 +383,8 @@ class BookingController extends Controller
             
             return response()->json($formattedBookings);
         } catch (\Exception $e) {
-            return response()->json(['error' => $e->getMessage()], 500);
+            \Illuminate\Support\Facades\Log::error('Booking list failed', ['error' => $e->getMessage()]);
+            return response()->json(['error' => 'Could not load bookings. Please try again.'], 500);
         }
     }
 
@@ -362,9 +417,9 @@ class BookingController extends Controller
             
             // Get bookings for these shops with related data
               $bookings = Booking::whereIn('shop_id', $shops)
-                  ->with(['vehicle.shop', 'user', 'bookingStatusLogs', 'payment'])
+                  ->with(['vehicle.shop', 'user', 'bookingStatusLogs', 'payment', 'rating'])
                   ->orderBy('created_at', 'desc')
-                  ->paginate(25);
+                  ->get();
             
             $formattedBookings = $bookings->map(function ($booking) {
                 $vehicle = $booking->vehicle;
@@ -411,7 +466,7 @@ class BookingController extends Controller
                     'shop_name' => $shop ? $shop->name : 'N/A',
                     'shop_image' => $shop ? ($shop->img_url_full ?? $shop->img_url ?? '') : '',
                     'start_date' => $booking->start_date,
-                    'end_date' => $booking->start_date ? date('Y-m-d', strtotime($booking->start_date . ' + ' . ($booking->total_days - 1) . ' days')) : null,
+                    'end_date' => $booking->start_date ? date('Y-m-d', strtotime($booking->start_date . ' + ' . ((int) $booking->total_days) . ' days')) : null,
                     'total_price' => $booking->total_price,
                       'status' => $booking->status,
                       'payment_status' => $booking->payment?->payment_status
@@ -420,6 +475,7 @@ class BookingController extends Controller
                       'payment_method' => $booking->payment?->payment_method
                           ?? $booking->payment_method
                           ?? 'N/A',
+                    'transaction_id' => $booking->payment?->transaction_id,
                     'image' => $vehicleImage,
                     'total_days' => $booking->total_days,
                     'daily_rate' => $booking->daily_rate,
@@ -445,85 +501,20 @@ class BookingController extends Controller
                     // Customer info for shop owner
                     'customer_name' => $customer ? $customer->name : 'N/A',
                     'customer_email' => $customer ? $customer->email : 'N/A',
-                    'customer_phone' => $customer ? $customer->phone : 'N/A',
+                    'customer_phone' => $booking->contact_phone ?: ($customer?->phone ?: 'N/A'),
+                    'created_at' => $booking->created_at,
+                    'rating' => $booking->rating ? [
+                        'rating' => $booking->rating->rating,
+                        'comment' => $booking->rating->comment,
+                        'created_at' => $booking->rating->created_at,
+                    ] : null,
                 ];
             });
             
             return response()->json($formattedBookings);
         } catch (\Exception $e) {
-            return response()->json(['error' => $e->getMessage()], 500);
-        }
-    }
-
-    /**
-     * Get payments data from bookings table for shop payments dashboard
-     */
-    public function shopPayments(Request $request)
-    {
-        try {
-            $user = Auth::user();
-
-            $query = \App\Models\Booking::with(['payment', 'user', 'vehicle'])
-                ->orderBy('created_at', 'desc');
-
-            // If user is not admin, include bookings from all shops owned by this user
-            if ($user->role !== 'admin') {
-                $shopIds = \App\Models\Shop::where('owner_id', $user->id)->pluck('id');
-
-                if ($shopIds->isEmpty()) {
-                    return response()->json([]);
-                }
-
-                $query->whereHas('vehicle', function ($vehicleQuery) use ($shopIds) {
-                    $vehicleQuery->whereIn('shop_id', $shopIds);
-                });
-            }
-
-            $bookings = $query->get();
-
-            // Map bookings to payment format
-            $formattedPayments = $bookings->map(function ($booking) {
-                $vehicleName = $booking->vehicle?->name
-                    ?? $booking->vehicle?->model
-                    ?? $booking->vehicle?->brand
-                    ?? 'Unknown Vehicle';
-
-                return [
-                    'id' => $booking->payment?->id ?? $booking->id,
-                    'payment_id' => $booking->payment?->id,
-                    'booking_id' => $booking->id,
-                    'shop_id' => $booking->shop_id, // Include shop_id for debugging
-                    'transaction_id' => $booking->payment?->transaction_id ?? 'BK-' . $booking->id,
-                    'amount' => (float) ($booking->payment?->amount ?? $booking->total_price ?? 0),
-                    'status' => $booking->status ?? 'pending',
-                    'raw_status' => $booking->status ?? 'pending',
-                    'payment_status' => $booking->payment?->payment_status ?? $booking->status ?? 'pending',
-                    'paid_at' => $booking->payment?->paid_at ?? $booking->created_at,
-                    'created_at' => $booking->created_at,
-                    'booking' => [
-                        'id' => $booking->id,
-                        'status' => $booking->status ?? 'pending',
-                        'total_price' => $booking->total_price ?? 0,
-                        'user' => [
-                            'name' => $booking->user?->name ?? 'Unknown User',
-                            'email' => $booking->user?->email ?? ''
-                        ],
-                        'vehicle' => [
-                            'title' => $vehicleName,
-                            'name' => $vehicleName,
-                            'type' => $booking->vehicle?->type ?? ''
-                        ]
-                    ]
-                ];
-            });
-
-            return response()->json($formattedPayments);
-            
-        } catch (\Exception $e) {
-            return response()->json([
-                'message' => 'Error fetching payments: ' . $e->getMessage(),
-                'trace' => $e->getTraceAsString()
-            ], 500);
+            \Illuminate\Support\Facades\Log::error('Booking list failed', ['error' => $e->getMessage()]);
+            return response()->json(['error' => 'Could not load bookings. Please try again.'], 500);
         }
     }
 
@@ -531,21 +522,117 @@ class BookingController extends Controller
     {
         $validated = $this->validateBookingPayload($request);
 
+        // The shop always comes from the vehicle, never from the client.
+        $vehicle = Vehicle::find($validated['vehicle_id']);
+
+        // Hidden shops and vehicles in maintenance cannot be booked (even through a direct link).
+        if (!$this->isAdmin($request->user()) && $vehicle) {
+            $vehicle->loadMissing('shop');
+            if ($vehicle->shop && strtolower((string) $vehicle->shop->status) !== 'active') {
+                return response()->json(['message' => 'This shop is not taking bookings right now.'], 422);
+            }
+            if (strtolower((string) $vehicle->status) === 'maintenance') {
+                return response()->json(['message' => 'This vehicle is under maintenance and cannot be booked.'], 422);
+            }
+        }
+        if ($vehicle?->shop_id) {
+            $validated['shop_id'] = $vehicle->shop_id;
+        }
+
+        // Customers can only open new bookings; they cannot create them as paid/completed.
+        if (!$this->isAdmin($request->user())) {
+            $status = strtolower((string) ($validated['status'] ?? 'pending'));
+            $validated['status'] = in_array($status, self::CUSTOMER_CREATE_STATUSES, true) ? $status : 'pending';
+        }
+
+        // Prices are always computed here; amounts sent by the browser are ignored.
+        if ($vehicle) {
+            $validated = array_merge($validated, $this->calculatePrice($vehicle, $validated));
+        }
+
         $record = Booking::create($validated);
 
         // Create notification for the booking
         NotificationService::bookingCreated($record);
 
-        return response()->json($record, 201);
+        $response = $record->toArray();
+        $response['booking_code'] = 'BK-' . date('Ymd', strtotime($record->created_at)) . '-' . str_pad($record->id, 4, '0', STR_PAD_LEFT);
+
+        return response()->json($response, 201);
     }
 
-    public function show(Booking $booking)
+    /**
+     * daily rate x days + insurance (if the customer chose it) - valid coupon.
+     */
+    private function calculatePrice(Vehicle $vehicle, array $input): array
     {
+        $days = max(1, (int) ($input['total_days'] ?? 1));
+        $dailyRate = (float) ($vehicle->price_per_day ?? 0);
+        $subtotal = $dailyRate * $days;
+
+        $wantsInsurance = (float) ($input['insurance_fee'] ?? 0) > 0;
+        $insurance = $wantsInsurance ? (float) ($vehicle->insurance_fee ?? 0) : 0.0;
+        $taxes = (float) ($vehicle->taxes_fee ?? 0);
+
+        $discount = 0.0;
+        $couponId = null;
+        if (!empty($input['coupon_id'])) {
+            $coupon = \App\Models\Coupon::find($input['coupon_id']);
+            $today = now()->startOfDay();
+            $valid = $coupon
+                && $coupon->is_active
+                && (!$coupon->valid_from || $today->gte(\Illuminate\Support\Carbon::parse($coupon->valid_from)->startOfDay()))
+                && (!$coupon->valid_until || $today->lte(\Illuminate\Support\Carbon::parse($coupon->valid_until)->endOfDay()))
+                && (empty($coupon->shop_id) || (int) $coupon->shop_id === (int) $vehicle->shop_id)
+                && ((float) ($coupon->minimum_amount ?? 0) <= $subtotal);
+
+            if ($valid) {
+                $couponId = $coupon->id;
+                $discount = $coupon->discount_percent !== null
+                    ? $subtotal * ((float) $coupon->discount_percent / 100)
+                    : (float) ($coupon->discount_amount ?? 0);
+            }
+        }
+
+        return [
+            'daily_rate' => round($dailyRate, 2),
+            'insurance_fee' => round($insurance, 2),
+            'taxes_fee' => round($taxes, 2),
+            'coupon_id' => $couponId,
+            'total_price' => round(max(0, $subtotal + $insurance + $taxes - $discount), 2),
+        ];
+    }
+
+    public function show(Request $request, Booking $booking)
+    {
+        $user = $request->user();
+        if (!$this->isAdmin($user) && !$this->isBookingCustomer($user, $booking) && !$this->ownsBookingShop($user, $booking)) {
+            return response()->json(['message' => 'Unauthorized to view this booking.'], 403);
+        }
+
         return response()->json($booking);
     }
 
     public function update(Request $request, Booking $booking)
     {
+        $user = $request->user();
+        $isStaff = $this->isAdmin($user) || $this->ownsBookingShop($user, $booking);
+
+        if (!$isStaff) {
+            if (!$this->isBookingCustomer($user, $booking)) {
+                return response()->json(['message' => 'Unauthorized to update this booking.'], 403);
+            }
+
+            // A customer may only cancel their own booking.
+            if (strtolower((string) $request->input('status')) !== 'cancelled') {
+                return response()->json(['message' => 'You can only cancel your booking.'], 403);
+            }
+            if (in_array(strtolower((string) $booking->status), ['completed', 'cancelled'], true)) {
+                return response()->json(['message' => 'This booking can no longer be cancelled.'], 422);
+            }
+            $request->replace(['status' => 'cancelled']);
+        }
+
         $validated = $this->validateBookingPayload($request, $booking);
         
         // Track if status is changing to completed
@@ -569,8 +656,13 @@ class BookingController extends Controller
         return response()->json($booking->fresh());
     }
 
-    public function destroy(Booking $booking)
+    public function destroy(Request $request, Booking $booking)
     {
+        $user = $request->user();
+        if (!$this->isAdmin($user) && !$this->ownsBookingShop($user, $booking)) {
+            return response()->json(['message' => 'Unauthorized to delete this booking.'], 403);
+        }
+
         $booking->delete();
 
         return response()->json(['message' => 'Booking deleted successfully']);

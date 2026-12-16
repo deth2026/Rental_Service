@@ -10,12 +10,15 @@ class CityController extends Controller
 {
     public function index()
     {
-        return response()->json(City::paginate(15));
+        return response()->json(City::orderBy('name')->paginate(999));
     }
 
     public function store(Request $_request)
     {
-        $record = City::create($_request->all());
+        $record = City::create($_request->validate(
+            ['name' => 'required|string|max:100|unique:cities,name', 'status' => 'nullable|string|max:20'],
+            ['name.unique' => 'This city already exists.']
+        ));
 
         return response()->json($record, 201);
     }
@@ -27,7 +30,10 @@ class CityController extends Controller
 
     public function update(Request $_request, City $city)
     {
-        $city->update($_request->all());
+        $city->update($_request->validate(
+            ['name' => 'sometimes|required|string|max:100|unique:cities,name,' . $city->id, 'status' => 'nullable|string|max:20'],
+            ['name.unique' => 'This city already exists.']
+        ));
 
         return response()->json($city->fresh());
     }

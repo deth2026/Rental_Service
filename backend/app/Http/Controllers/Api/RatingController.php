@@ -55,19 +55,16 @@ class RatingController extends Controller
     public function shopAverageRating(Request $request)
     {
         // Check for specific shop_id in query params
-        $requestedShopId = $request->query('shop_id');
-        $userShopIds = $this->getShopIdsFromUser($request);
-        
-        $shopIds = [];
-        if ($requestedShopId) {
-            // If specific shop_id requested, verify ownership
-            if (!empty($userShopIds) && in_array($requestedShopId, $userShopIds)) {
-                $shopIds = [(int)$requestedShopId];
-            } else {
-                $shopIds = [0]; // Non-existent to return empty results
-            }
+        // A shop's average rating is public (it is shown on customer shop cards).
+        // Without shop_id, fall back to the signed-in owner's shops.
+        $requestedShopId = (int) $request->query('shop_id');
+        if ($requestedShopId > 0) {
+            $shopIds = [$requestedShopId];
         } else {
-            $shopIds = $userShopIds;
+            if (!$request->user() && ($sanctumUser = auth('sanctum')->user())) {
+                $request->setUserResolver(fn () => $sanctumUser);
+            }
+            $shopIds = $this->getShopIdsFromUser($request);
         }
         
         if (empty($shopIds)) {
@@ -91,6 +88,7 @@ class RatingController extends Controller
     {
         // Check for specific shop_id in query params
         $requestedShopId = $request->query('shop_id');
+        $requestedVehicleId = $request->query('vehicle_id');
         $userShopIds = $this->getShopIdsFromUser($request);
         
         $shopIds = [];
@@ -105,16 +103,34 @@ class RatingController extends Controller
             $shopIds = $userShopIds;
         }
         
-        if (empty($shopIds)) {
+        // If vehicle_id is passed, we can skip shop ownership check (public endpoint)
+        if ($requestedVehicleId && !$requestedShopId) {
+            $shopIds = []; // Allow public access for specific vehicle
+        }
+        
+        if (empty($shopIds) && !$requestedVehicleId) {
             return response()->json([]);
         }
 
-        // Get only vehicles that have ratings
-        $vehicles = Vehicle::whereHas('directRatings', function($query) use ($shopIds) {
-                if (!empty($shopIds)) {
-                    $query->whereIn('shop_id', $shopIds);
-                }
-            })
+        $vehicleQuery = Vehicle::query();
+        
+        // Filter by vehicle_id if provided
+        if ($requestedVehicleId) {
+            $vehicleQuery->where('id', (int)$requestedVehicleId);
+        }
+        
+        $vehicleQuery->whereHas('directRatings', function($query) use ($shopIds) {
+            if (!empty($shopIds)) {
+                $query->whereIn('shop_id', $shopIds);
+            }
+        });
+        
+        if (!empty($shopIds)) {
+            $vehicleQuery->whereIn('shop_id', $shopIds);
+        }
+
+        // Get vehicles that have ratings
+        $vehicles = $vehicleQuery
             ->withCount(['directRatings' => function($query) use ($shopIds) {
                 if (!empty($shopIds)) {
                     $query->whereIn('shop_id', $shopIds);
@@ -127,9 +143,6 @@ class RatingController extends Controller
                 $query->with('user');
                 $query->orderBy('created_at', 'desc');
             }])
-            ->when(!empty($shopIds), function($query) use ($shopIds) {
-                return $query->whereIn('shop_id', $shopIds);
-            })
             ->get()
             ->map(function($vehicle) {
                 $vehicleRatings = $vehicle->directRatings;

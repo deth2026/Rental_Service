@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { couponApi, shopApi } from '../../services/api.js'
+import api, { couponApi, shopApi } from '../../services/api.js'
 import { useToast } from '../../composables/useToast.js'
 import ConfirmModal from '../../components/ConfirmModal.vue'
 
@@ -85,7 +85,8 @@ const shopLabel = (shop, fallbackId) => {
 const load = async () => {
   loading.value = true
   try {
-    const { data } = await couponApi.getAll()
+    // Admin-only endpoint: every coupon across all shops.
+    const { data } = await api.get('/admin/coupons')
     const payload = data?.data?.data || data?.data || data
     items.value = asArray(payload)
   } catch (err) {
@@ -239,7 +240,7 @@ const openCreate = () => {
     valid_until: '',
     usage_limit: null,
     is_active: true,
-    shop_id: shops.value[0]?.id ? String(shops.value[0].id) : ''
+    shop_id: ''
   }
 }
 
@@ -345,34 +346,34 @@ onMounted(async () => {
   <section class="admin-page">
     <header class="page-head">
       <div>
-        <h1 class="page-title">Coupon Management</h1>
-        <p class="page-subtitle">Create and manage discount coupons.</p>
+        <h1 class="page-title">{{ $t('couponManagement') }}</h1>
+        <p class="page-subtitle">{{ $t('createAndManageDiscountCoupons') }}</p>
       </div>
-      <button type="button" class="btn btn-primary" style="max-width: 200px; justify-content: center;" @click="openCreate">
+      <button type="button" class="btn btn-primary btn-block" @click="openCreate">
         <i class="fa-solid fa-plus" aria-hidden="true"></i>
-        <span>Add Coupon</span>
+        <span>{{ $t('addCoupon') }}</span>
       </button>
     </header>
 
     <section class="card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">Coupons</h2>
+          <h2 class="card-title">{{ $t('coupons') }}</h2>
           <p class="card-subtitle">{{ filtered.length }} total</p>
         </div>
       </div>
 
-      <div v-if="loading" class="muted">Loading…</div>
+      <div v-if="loading" class="muted">{{ $t('loading') }}</div>
       <div v-else class="table-wrap">
         <table class="data-table">
           <thead>
             <tr>
-              <th>CODE</th>
-              <th class="num">PERCENT</th>
-              <th class="num">AMOUNT</th>
-              <th>VALID</th>
-              <th>ACTIVE</th>
-              <th class="actions">ACTIONS</th>
+              <th>{{ $t('code2') }}</th>
+              <th class="num">{{ $t('percent') }}</th>
+              <th class="num">{{ $t('amount2') }}</th>
+              <th>{{ $t('valid') }}</th>
+              <th>{{ $t('active3') }}</th>
+              <th class="actions">{{ $t('actions2') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -389,9 +390,9 @@ onMounted(async () => {
 <td class="muted">{{ formatDate(c.valid_from) }} → {{ formatDate(c.valid_until) }}</td>
 <td><span :class="getBadgeClass(getStatus(c))">{{ getStatus(c) }}</span></td>
               <td class="actions">
-                <button type="button" class="icon-action" title="View" @click="openView(c)"><i class="fa-regular fa-eye"></i></button>
-                <button type="button" class="icon-action" title="Edit" @click="openEdit(c)"><i class="fa-regular fa-pen-to-square"></i></button>
-                <button type="button" class="icon-action" title="Delete" @click="requestDelete(c)"><i class="fa-regular fa-trash-can"></i></button>
+                <button type="button" class="icon-action" :title="$t('view')" :aria-label="$t('view')" @click="openView(c)"><i class="fa-regular fa-eye" aria-hidden="true"></i></button>
+                <button type="button" class="icon-action" :title="$t('edit')" :aria-label="$t('edit')" @click="openEdit(c)"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></button>
+                <button type="button" class="icon-action" :title="$t('delete')" :aria-label="$t('delete')" @click="requestDelete(c)"><i class="fa-regular fa-trash-can" aria-hidden="true"></i></button>
               </td>
             </tr>
           </tbody>
@@ -403,9 +404,9 @@ onMounted(async () => {
           SHOWING {{ (page - 1) * perPage + 1 }} TO {{ Math.min(page * perPage, filtered.length) }} OF {{ filtered.length }} COUPONS
         </div>
         <div class="pager">
-          <button type="button" class="pager-btn" :disabled="page === 1" @click="page -= 1">‹</button>
-          <button type="button" class="pager-btn is-active">{{ page }}</button>
-          <button type="button" class="pager-btn" :disabled="page === totalPages" @click="page += 1">›</button>
+          <button type="button" class="pager-btn" :disabled="page === 1" :aria-label="$t('adminPanel.common.prevPage')" @click="page -= 1">‹</button>
+          <button type="button" class="pager-btn is-active" aria-current="page">{{ page }}</button>
+          <button type="button" class="pager-btn" :disabled="page === totalPages" :aria-label="$t('adminPanel.common.nextPage')" @click="page += 1">›</button>
         </div>
       </div>
     </section>
@@ -415,64 +416,62 @@ onMounted(async () => {
         <div class="modal-head">
           <div>
             <div class="modal-title">{{ showEdit ? 'Edit Coupon' : 'Create Coupon' }}</div>
-            <div class="modal-sub">Assign the coupon to a shop and control its validity.</div>
+            <div class="modal-sub">{{ $t('assignTheCouponToAShopAndControlItsValidity') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeModals"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeModals"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
 
         <div class="modal-body form-grid">
           <label class="field">
-            <span class="field-label">Code</span>
+            <span class="field-label">{{ $t('code') }}</span>
             <input v-model="form.code" type="text" placeholder="SUMMER21" />
           </label>
           <label class="field">
-            <span class="field-label">Shop</span>
+            <span class="field-label">{{ $t('shop') }}</span>
             <select v-model="form.shop_id">
-              <option value="">General (all shops)</option>
+              <option value="">{{ $t('generalAllShops') }}</option>
               <option v-for="shop in shops" :key="shop.id" :value="String(shop.id)">
                 {{ shopLabel(shop, shop.id) }}
               </option>
             </select>
-            <small class="muted" style="margin-top: 4px; display: block;">
-              Leave blank to apply the coupon across all shops.
-            </small>
+            <small class="muted muted-block">{{ $t('leaveBlankToApplyTheCouponAcrossAllShops') }}</small>
           </label>
           <label class="field">
-            <span class="field-label">Discount Percent</span>
+            <span class="field-label">{{ $t('discountPercent2') }}</span>
             <input v-model.number="form.discount_percent" type="number" min="0" max="100" step="0.01" />
           </label>
           <label class="field">
-            <span class="field-label">Discount Amount</span>
+            <span class="field-label">{{ $t('discountAmount2') }}</span>
             <input v-model.number="form.discount_amount" type="number" min="0" step="0.01" />
           </label>
           <label class="field">
-            <span class="field-label">Minimum Amount</span>
+            <span class="field-label">{{ $t('minimumAmount') }}</span>
             <input v-model.number="form.minimum_amount" type="number" min="0" step="0.01" />
           </label>
           <label class="field">
-            <span class="field-label">Usage Limit</span>
+            <span class="field-label">{{ $t('usageLimit') }}</span>
             <input v-model.number="form.usage_limit" type="number" min="0" placeholder="Unlimited" />
           </label>
           <label class="field">
-            <span class="field-label">Valid From</span>
+            <span class="field-label">{{ $t('validFrom') }}</span>
             <input v-model="form.valid_from" type="date" />
           </label>
           <label class="field">
-            <span class="field-label">Valid Until</span>
+            <span class="field-label">{{ $t('validUntil') }}</span>
             <input v-model="form.valid_until" type="date" />
           </label>
           <label class="field">
-            <span class="field-label">Active</span>
+            <span class="field-label">{{ $t('active') }}</span>
             <select v-model="form.is_active">
-              <option :value="true">Yes</option>
-              <option :value="false">No</option>
+              <option :value="true">{{ $t('yes') }}</option>
+              <option :value="false">{{ $t('no') }}</option>
             </select>
           </label>
         </div>
 
         <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" @click="closeModals">Cancel</button>
-          <button type="button" class="btn btn-primary" :disabled="isSubmitting" @click="showEdit ? submitEdit : submitCreate">
+          <button type="button" class="btn btn-ghost" @click="closeModals">{{ $t('cancel') }}</button>
+          <button type="button" class="btn btn-primary" :disabled="isSubmitting" @click="showEdit ? submitEdit() : submitCreate()">
             {{ showEdit ? 'Update' : 'Create' }}
           </button>
         </div>
@@ -483,38 +482,38 @@ onMounted(async () => {
       <div class="modal coupon-view-modal">
         <div class="modal-head">
           <div>
-            <div class="modal-title">Coupon Details</div>
+            <div class="modal-title">{{ $t('couponDetails') }}</div>
             <div class="modal-sub">{{ shopLabel(selectedCoupon.shop, selectedCoupon.shop_id) }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeModals"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeModals"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
         <div class="modal-body coupon-details-grid">
           <div class="detail-card">
-            <span class="detail-label">Code</span>
+            <span class="detail-label">{{ $t('code') }}</span>
             <strong>{{ selectedCoupon.code }}</strong>
           </div>
           <div class="detail-card">
-            <span class="detail-label">Status</span>
+            <span class="detail-label">{{ $t('status') }}</span>
             <span class="badge" :class="getBadgeClass(getStatus(selectedCoupon))">{{ getStatus(selectedCoupon) }}</span>
           </div>
           <div class="detail-card">
-            <span class="detail-label">Discount</span>
+            <span class="detail-label">{{ $t('discount') }}</span>
             <strong>{{ selectedDiscountText }}</strong>
           </div>
           <div class="detail-card">
-            <span class="detail-label">Minimum Spend</span>
+            <span class="detail-label">{{ $t('minimumSpend') }}</span>
             <strong>{{ selectedMinimumText }}</strong>
           </div>
           <div class="detail-card">
-            <span class="detail-label">Usage Limit</span>
+            <span class="detail-label">{{ $t('usageLimit') }}</span>
             <strong>{{ selectedUsageText }}</strong>
           </div>
           <div class="detail-card">
-            <span class="detail-label">Valid From</span>
+            <span class="detail-label">{{ $t('validFrom') }}</span>
             <strong>{{ selectedValidFrom }}</strong>
           </div>
           <div class="detail-card">
-            <span class="detail-label">Valid Until</span>
+            <span class="detail-label">{{ $t('validUntil') }}</span>
             <strong>{{ selectedValidUntil }}</strong>
           </div>
         </div>
@@ -562,7 +561,7 @@ onMounted(async () => {
 .detail-card {
   padding: 12px 14px;
   border-radius: 12px;
-  background: #f9fafb;
+  background: #f8fafc;
   border: 1px solid var(--mp-border);
 }
 

@@ -15,10 +15,10 @@
   /* Customer Theme Colors */
   --customer-primary: #2563eb;
   --customer-primary-dark: #1d4ed8;
-  --customer-primary-light: #3b82f6;
+  --customer-primary-light: #2563eb;
   --customer-accent: #f59e0b;
-  --customer-success: #10b981;
-  --customer-danger: #ef4444;
+  --customer-success: #16a34a;
+  --customer-danger: #dc2626;
   --customer-warning: #f59e0b;
   
   /* Mobile-specific */
@@ -1444,12 +1444,12 @@ body {
 
   .settings-item__icon.green {
     background: #d1fae5;
-    color: #059669;
+    color: #16a34a;
   }
 
   .settings-item__icon.orange {
-    background: #fed7aa;
-    color: #ea580c;
+    background: #fffbeb;
+    color: #d97706;
   }
 
   .settings-item__icon.red {

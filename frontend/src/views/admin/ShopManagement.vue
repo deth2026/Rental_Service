@@ -1,7 +1,8 @@
 <script setup>
+import { API_ORIGIN } from '@/services/apiBase'
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { useAdminStore } from '../../stores/adminStore.js'
+import { useAdminStore, isRevenueBooking } from '../../stores/adminStore.js'
 import { useToast } from '../../composables/useToast.js'
 import ConfirmModal from '../../components/ConfirmModal.vue'
 
@@ -10,7 +11,10 @@ const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 
-const activeTab = ref('all')
+// ?tab=active|inactive preselects a tab (used by the dashboard's "Needs your attention" links).
+const SHOP_TABS = ['all', 'active', 'inactive']
+const tabFromQuery = (value) => (SHOP_TABS.includes(String(value || '')) ? String(value) : null)
+const activeTab = ref(tabFromQuery(route.query.tab) || 'all')
 const sortKey = ref('newest')
 const page = ref(1)
 const perPage = 6
@@ -41,6 +45,9 @@ const deleteShopMessage = computed(() => {
   return 'Are you sure you want to delete this shop?'
 })
 
+// Quote-escape a CSV cell (wrap in quotes, double any embedded quotes).
+const safeCSV = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`
+
 const statusLabel = (status) => {
   const raw = String(status || '').trim()
   const upper = raw.toUpperCase()
@@ -58,12 +65,13 @@ const matchesTab = (shop) => {
   const label = statusLabel(shop.status)
   if (activeTab.value === 'all') return true
   if (activeTab.value === 'active') return label === 'ACTIVE'
-  if (activeTab.value === 'pending') return label === 'PENDING'
+  if (activeTab.value === 'inactive') return label !== 'ACTIVE'
   return true
 }
 
 const ownerName = (shop) => shop?.owner?.name || shop?.owner_name || shop?.owner || '—'
-const shopLocation = (shop) => shop?.location || shop?.address || shop?.city || '—'
+const shopLocation = (shop) => shop?.location || shop?.address || shop?.city?.name || shop?.city || '—'
+const shopProvince = (shop) => shop?.city?.name || shop?.location || shop?.address || '—'
 
 const matchesQuery = (shop) => {
   const q = normalizedQuery.value
@@ -97,18 +105,20 @@ const downloadShops = () => {
     return
   }
   // Create CSV content
-  const headers = ['ID', 'Name', 'Owner', 'Address', 'Phone', 'Status', 'Created At']
+  const headers = ['ID', 'Name', 'Owner', 'Province/City', 'Address', 'Phone', 'Status', 'Created At']
   const rows = shops.map(s => [
     s.id,
     s.name,
     ownerName(s),
+    shopProvince(s),
     s.address || '',
     s.phone || '',
     s.status || '',
     s.created_at || ''
   ])
-  const csvContent = [headers, ...rows].map(row => row.map(cell => `"${cell}"`).join(',')).join('\n')
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+  const csvContent = [headers, ...rows].map(row => row.map(safeCSV).join(',')).join('\n')
+  // BOM so Excel opens UTF-8 (Khmer) text correctly.
+  const blob = new Blob(['\ufeff' + csvContent], { type: 'text/csv;charset=utf-8;' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
@@ -149,17 +159,12 @@ const fleetCountByShop = computed(() => {
   return map
 })
 
+// Same rule as the rest of the admin panel (shared helper in adminStore).
 const revenueByShop = computed(() => {
   const map = new Map()
   admin.state.bookings.forEach((booking) => {
-    const amount = Number(
-      booking?.total_amount ??
-      booking?.total_price ??
-      booking?.price ??
-      booking?.gross_amount ??
-      booking?.amount ??
-      0
-    ) || 0
+    if (!isRevenueBooking(booking)) return
+    const amount = admin.toAmount(booking)
     const key = String(booking.shop_id ?? booking.shop?.id ?? '')
     if (!key) return
     map.set(key, (map.get(key) || 0) + amount)
@@ -188,7 +193,7 @@ const resolveShopImageUrl = (value) => {
   if (/^(https?:\/\/|data:|blob:)/i.test(image)) return image
   const normalized = image.replace(/\\/g, '/').replace(/^\/+/, '')
   if (normalized.startsWith('storage/')) return `/${normalized}`
-  return `/storage/${normalized.replace(/^storage\//, '')}`
+  return `${API_ORIGIN}/storage/${normalized.replace(/^storage\//, '')}`
 }
 
 const shopImage = (shop) => {
@@ -405,6 +410,14 @@ const disable = async (shop) => {
 }
 
 watch(
+  () => route.query.tab,
+  (value) => {
+    const tab = tabFromQuery(value)
+    if (tab) activeTab.value = tab
+  }
+)
+
+watch(
   () => route.query.create,
   (value) => {
     showCreate.value = Boolean(value)
@@ -425,6 +438,8 @@ watch(
   }
 )
 
+const retryLoad = () => admin.load({ force: true }).catch(() => {})
+
 onMounted(() => {
   // Use cached data first, then force-refresh if empty so Admin page always tries to recover.
   admin.load()
@@ -443,21 +458,32 @@ onMounted(() => {
   <section class="admin-page">
     <header class="page-head">
       <div>
-        <h1 class="page-title">Shop Management</h1>
-        <p class="page-subtitle">Manage, verify, and monitor all registered rental shops.</p>
+        <h1 class="page-title">{{ $t('shopManagement') }}</h1>
+        <p class="page-subtitle">{{ $t('manageVerifyAndMonitorAllRegisteredRentalShops') }}</p>
+      </div>
+      <div class="head-actions">
+        <button type="button" class="btn btn-primary" @click="openCreate">
+          <i class="fa-solid fa-plus" aria-hidden="true"></i>
+          <span>{{ $t('adminPanel.shops.createShop') }}</span>
+        </button>
       </div>
     </header>
+
+    <div v-if="admin.loadError" class="admin-state-banner" role="alert">
+      <span>{{ $t('adminPanel.common.loadFailed', { error: admin.loadError }) }}</span>
+      <button type="button" class="btn btn-ghost" :disabled="admin.isLoading" @click="retryLoad">{{ $t('adminPanel.common.retry') }}</button>
+    </div>
 
     <section class="card">
       <div class="card-toolbar">
         <div class="tabs">
-          <button type="button" class="tab" :class="{ active: activeTab === 'all' }" @click="activeTab = 'all'">All Shops</button>
-          <button type="button" class="tab" :class="{ active: activeTab === 'active' }" @click="activeTab = 'active'">Active</button>
-          <button type="button" class="tab" :class="{ active: activeTab === 'inactive' }" @click="activeTab = 'inactive'">Inactive</button>
+          <button type="button" class="tab" :class="{ active: activeTab === 'all' }" @click="activeTab = 'all'">{{ $t('allShops') }}</button>
+          <button type="button" class="tab" :class="{ active: activeTab === 'active' }" @click="activeTab = 'active'">{{ $t('active') }}</button>
+          <button type="button" class="tab" :class="{ active: activeTab === 'inactive' }" @click="activeTab = 'inactive'">{{ $t('inactive') }}</button>
         </div>
 
     <div class="toolbar-right">
-      <button type="button" class="icon-btn" title="Download" @click="downloadShops">
+      <button type="button" class="icon-btn" :title="$t('exportCsv')" :aria-label="$t('exportCsv')" @click="downloadShops">
         <i class="fa-solid fa-download" aria-hidden="true"></i>
       </button>
     </div>
@@ -468,13 +494,14 @@ onMounted(() => {
         <table class="data-table">
           <thead>
             <tr>
-              <th>SHOP NAME</th>
-              <th>OWNER</th>
-              <th class="num">FLEET COUNT</th>
-              <th class="num">TOTAL BOOKINGS</th>
-              <th class="num">REVENUE</th>
-              <th>STATUS</th>
-              <th class="actions">ACTIONS</th>
+              <th>{{ $t('shopName2') }}</th>
+              <th>{{ $t('owner2') }}</th>
+              <th>{{ $t('provinceCity') }}</th>
+              <th class="num">{{ $t('fleetCount') }}</th>
+              <th class="num">{{ $t('totalBookings2') }}</th>
+              <th class="num">{{ $t('revenue') }}</th>
+              <th>{{ $t('status2') }}</th>
+              <th class="actions">{{ $t('actions2') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -490,8 +517,12 @@ onMounted(() => {
                 </div>
               </td>
               <td>{{ ownerName(shop) }}</td>
+              <td class="province-cell">
+                <i class="fa-solid fa-location-dot province-icon"></i>
+                {{ shopProvince(shop) }}
+              </td>
               <td class="num">
-                <strong>{{ fleetCountByShop.get(String(shop.id)) || 0 }}</strong> <span class="muted">VEHICLES</span>
+                <strong>{{ fleetCountByShop.get(String(shop.id)) || 0 }}</strong> <span class="muted">{{ $t('vehicles2') }}</span>
               </td>
               <td class="num">
                 {{ admin.formatted.fmtNumber(bookingCountByShop.get(String(shop.id)) || 0) }}
@@ -501,16 +532,17 @@ onMounted(() => {
               </td>
               <td><span :class="statusBadgeClass(shop.status)">{{ statusLabel(shop.status) }}</span></td>
               <td class="actions">
-                <button type="button" class="icon-action" title="Edit" :disabled="isUpdating || isCreating || deletingShopId === shop.id || statusChangingShopId === shop.id" @click="openEdit(shop)"><i class="fa-regular fa-pen-to-square"></i></button>
-                <button type="button" class="icon-action" title="Delete" :disabled="deletingShopId === shop.id || isUpdating || isCreating" @click="requestDelete(shop)"><i class="fa-regular fa-trash-can"></i></button>
-                <button type="button" class="icon-action" title="Disable" :disabled="statusChangingShopId === shop.id || isUpdating || isCreating" @click="disable(shop)"><i class="fa-regular fa-circle-xmark"></i></button>
-                <button v-if="statusLabel(shop.status) === 'PENDING'" type="button" class="btn btn-soft" :disabled="statusChangingShopId === shop.id || isUpdating || isCreating" @click="approve(shop)">
-                  Approve
-                </button>
+                <button type="button" class="icon-action" :title="$t('edit')" :aria-label="$t('edit')" :disabled="isUpdating || isCreating || deletingShopId === shop.id || statusChangingShopId === shop.id" @click="openEdit(shop)"><i class="fa-regular fa-pen-to-square" aria-hidden="true"></i></button>
+                <button type="button" class="icon-action" :title="$t('delete')" :aria-label="$t('delete')" :disabled="deletingShopId === shop.id || isUpdating || isCreating" @click="requestDelete(shop)"><i class="fa-regular fa-trash-can" aria-hidden="true"></i></button>
+                <button v-if="statusLabel(shop.status) === 'ACTIVE'" type="button" class="icon-action" :title="$t('adminPanel.shops.disable')" :aria-label="$t('adminPanel.shops.disable')" :disabled="statusChangingShopId === shop.id || isUpdating || isCreating" @click="disable(shop)"><i class="fa-regular fa-circle-xmark" aria-hidden="true"></i></button>
+                <button v-if="statusLabel(shop.status) === 'PENDING'" type="button" class="btn btn-soft" :disabled="statusChangingShopId === shop.id || isUpdating || isCreating" @click="approve(shop)">{{ $t('approve') }}</button>
               </td>
             </tr>
-            <tr v-if="!pagedShops.length">
-              <td colspan="7" style="text-align:center; padding: 30px; color: var(--mp-muted);">
+            <tr v-if="!pagedShops.length && admin.isLoading">
+              <td colspan="8" class="admin-state-loading">{{ $t('adminPanel.common.loading') }}</td>
+            </tr>
+            <tr v-else-if="!pagedShops.length">
+              <td colspan="8" class="table-empty">
                 {{ normalizedQuery ? `No shops matched "${route.query.q}". Try clearing search.` : 'No shops found.' }}
               </td>
             </tr>
@@ -524,9 +556,9 @@ onMounted(() => {
           {{ admin.formatted.fmtNumber(sortedShops.length) }} SHOPS
         </div>
         <div class="pager">
-          <button type="button" class="pager-btn" :disabled="page === 1" @click="page -= 1">‹</button>
+          <button type="button" class="pager-btn" :aria-label="$t('adminPanel.common.prevPage')" :disabled="page === 1" @click="page -= 1">‹</button>
           <button type="button" class="pager-btn is-active">{{ page }}</button>
-          <button type="button" class="pager-btn" :disabled="page === totalPages" @click="page += 1">›</button>
+          <button type="button" class="pager-btn" :aria-label="$t('adminPanel.common.nextPage')" :disabled="page === totalPages" @click="page += 1">›</button>
         </div>
       </div>
     </section>
@@ -535,10 +567,10 @@ onMounted(() => {
       <div class="modal create-shop-modal">
         <div class="modal-head">
           <div>
-            <div class="modal-title">Create New Shop</div>
-            <div class="modal-sub">Add a new rental shop (pending approval by default).</div>
+            <div class="modal-title">{{ $t('createNewShop') }}</div>
+            <div class="modal-sub">{{ $t('addANewRentalShopPendingApprovalByDefault') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeCreate"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeCreate"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
 
 
@@ -566,8 +598,8 @@ onMounted(() => {
               </p>
             </div>
             <div class="create-shop-preview__meta">
-              <span class="muted">Status</span>
-              <strong>Pending</strong>
+              <span class="muted">{{ $t('status') }}</span>
+              <strong>{{ $t('pending') }}</strong>
             </div>
           </div>
 
@@ -576,36 +608,36 @@ onMounted(() => {
               <input type="file" accept="image/*" @change="onCreateImageChange" />
               <div class="upload-drop__content">
                 <i class="fa-solid fa-cloud-arrow-up"></i>
-                <strong>Upload shop cover</strong>
-                <span>Drop an image or click to browse files</span>
+                <strong>{{ $t('uploadShopCover') }}</strong>
+                <span>{{ $t('dropAnImageOrClickToBrowseFiles') }}</span>
               </div>
             </label>
             <div class="field-grid two-column">
               <label class="field">
-                <span class="field-label">Shop Name</span>
+                <span class="field-label">{{ $t('shopName3') }}</span>
                 <input
                   v-model="createForm.name"
                   type="text"
-                  placeholder="e.g. Berlin Elite Rentals"
+                  :placeholder="$t('adminPanel.shops.namePlaceholder')"
                 />
               </label>
               <label class="field">
-                <span class="field-label">Address</span>
+                <span class="field-label">{{ $t('address') }}</span>
                 <input v-model="createForm.address" type="text" placeholder="Street, City, Country" />
               </label>
             </div>
             <div class="field-grid two-column">
               <label class="field">
-                <span class="field-label">Location</span>
+                <span class="field-label">{{ $t('shopLocation') }}</span>
                 <input v-model="createForm.location" type="text" placeholder="City, Country" />
               </label>
               <label class="field">
-                <span class="field-label">Phone</span>
+                <span class="field-label">{{ $t('shopPhone') }}</span>
                 <input v-model="createForm.phone" type="text" placeholder="+855..." />
               </label>
             </div>
             <label class="field">
-              <span class="field-label">Description</span>
+              <span class="field-label">{{ $t('shopDescription') }}</span>
               <textarea
                 v-model="createForm.description"
                 rows="4"
@@ -616,7 +648,7 @@ onMounted(() => {
         </div>
 
         <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" :disabled="isCreating" @click="closeCreate">Cancel</button>
+          <button type="button" class="btn btn-ghost" :disabled="isCreating" @click="closeCreate">{{ $t('cancel') }}</button>
           <button type="button" class="btn btn-primary" :disabled="isCreating" @click="submitCreate">
             {{ isCreating ? 'Creating...' : 'Create Shop' }}
           </button>
@@ -628,35 +660,35 @@ onMounted(() => {
       <div class="modal">
         <div class="modal-head">
           <div>
-            <div class="modal-title">Edit Shop</div>
-            <div class="modal-sub">Update shop information and image.</div>
+            <div class="modal-title">{{ $t('editShop') }}</div>
+            <div class="modal-sub">{{ $t('updateShopInformationAndImage') }}</div>
           </div>
-          <button type="button" class="icon-action" title="Close" @click="closeEdit"><i class="fa-solid fa-xmark"></i></button>
+          <button type="button" class="icon-action" :title="$t('adminPanel.common.close')" :aria-label="$t('adminPanel.common.close')" @click="closeEdit"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
         </div>
 
         <div class="modal-body form-grid">
           <label class="field">
-            <span class="field-label">Shop Name</span>
+            <span class="field-label">{{ $t('shopName3') }}</span>
             <input v-model="editForm.name" type="text" />
           </label>
           <label class="field">
-            <span class="field-label">Address</span>
+            <span class="field-label">{{ $t('address') }}</span>
             <input v-model="editForm.address" type="text" />
           </label>
           <label class="field">
-            <span class="field-label">Location</span>
+            <span class="field-label">{{ $t('shopLocation') }}</span>
             <input v-model="editForm.location" type="text" />
           </label>
           <label class="field">
-            <span class="field-label">Phone</span>
+            <span class="field-label">{{ $t('shopPhone') }}</span>
             <input v-model="editForm.phone" type="text" />
           </label>
           <label class="field span-2">
-            <span class="field-label">Description</span>
+            <span class="field-label">{{ $t('shopDescription') }}</span>
             <textarea v-model="editForm.description" rows="3"></textarea>
           </label>
           <label class="field span-2">
-            <span class="field-label">Shop Image</span>
+            <span class="field-label">{{ $t('shopImage') }}</span>
             <input type="file" accept="image/*" @change="onEditImageChange" />
             <div v-if="editImagePreview || editForm.img_url" class="image-preview">
               <img :src="editImagePreview || resolveShopImageUrl(editForm.img_url)" alt="Shop preview" />
@@ -665,7 +697,7 @@ onMounted(() => {
         </div>
 
         <div class="modal-actions">
-          <button type="button" class="btn btn-ghost" :disabled="isUpdating" @click="closeEdit">Cancel</button>
+          <button type="button" class="btn btn-ghost" :disabled="isUpdating" @click="closeEdit">{{ $t('cancel') }}</button>
           <button type="button" class="btn btn-primary" :disabled="isUpdating" @click="submitEdit">
             {{ isUpdating ? 'Saving...' : 'Save Changes' }}
           </button>
@@ -677,6 +709,7 @@ onMounted(() => {
       v-model="showDeleteConfirm"
       title="Delete Shop"
       :message="deleteShopMessage"
+      :helper-text="$t('adminPanel.shops.deleteWarning')"
       cancel-text="Cancel"
       confirm-text="Yes"
       variant="danger"
@@ -689,18 +722,18 @@ onMounted(() => {
   .create-shop-layout {
     display: grid;
     grid-template-columns: minmax(240px, 320px) 1fr;
-    gap: 32px;
+    gap: 24px;
     align-items: start;
   }
 
   .create-shop-preview {
     background: #f8fafc;
-    border-radius: 20px;
+    border-radius: 14px;
     padding: 20px;
     display: flex;
     flex-direction: column;
     gap: 16px;
-    box-shadow: 0 20px 40px rgba(15, 23, 42, 0.08);
+    border: 1px solid #e2e8f0;
     text-align: center;
   }
 
@@ -708,10 +741,10 @@ onMounted(() => {
     width: 100%;
     padding-top: 56%;
     position: relative;
-    border-radius: 16px;
+    border-radius: 12px;
     overflow: hidden;
     background: #fff;
-    box-shadow: inset 0 0 0 1px #e5e7eb;
+    border: 1px solid #e2e8f0;
   }
 
   .create-shop-preview__image img {
@@ -739,7 +772,7 @@ onMounted(() => {
   .create-shop-preview__title {
     margin: 0;
     font-weight: 700;
-    font-size: 1.15rem;
+    font-size: 1.05rem;
     color: #0f172a;
   }
 
@@ -755,9 +788,9 @@ onMounted(() => {
     justify-content: space-between;
     align-items: center;
     padding: 12px 16px;
-    border-radius: 12px;
+    border-radius: 10px;
     background: #fff;
-    border: 1px solid #e5e7eb;
+    border: 1px solid #e2e8f0;
     color: #475569;
     font-size: 0.85rem;
   }
@@ -765,73 +798,72 @@ onMounted(() => {
   .create-shop-form {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 14px;
     background: #ffffff;
-    padding: 24px;
-    border-radius: 22px;
-    border: 1px solid rgba(226, 232, 240, 0.8);
-    box-shadow:
-      0 20px 40px rgba(15, 23, 42, 0.08),
-      inset 0 1px 0 rgba(255, 255, 255, 0.8);
+    padding: 22px;
+    border-radius: 14px;
+    border: 1px solid #e2e8f0;
   }
 
   .create-shop-modal {
     width: min(100%, 960px);
-    border-radius: 42px;
-    border: 2px solid rgba(37, 99, 235, 0.35);
-    padding: 40px;
-    background: linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, #edf2ff 40%, #e0edff 100%);
-    box-shadow:
-      0 18px 60px rgba(15, 23, 42, 0.18),
-      inset 0 2px 12px rgba(255, 255, 255, 0.6),
-      inset 0 -10px 20px rgba(37, 99, 235, 0.08);
-    backdrop-filter: blur(18px);
+    border-radius: 16px;
+    border: 1px solid #e2e8f0;
+    padding: 24px;
+    background: #ffffff;
+    box-shadow: 0 20px 40px rgba(15, 23, 42, 0.12);
   }
 
   .create-shop-modal .modal-head {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 20px;
+    margin-bottom: 16px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid #f1f5f9;
   }
 
   .create-shop-modal .modal-title {
-    font-size: 1.8rem;
+    font-size: 1.3rem;
     font-weight: 700;
     color: #0f172a;
   }
 
   .create-shop-modal .modal-sub {
     margin-top: 4px;
-    font-size: 0.95rem;
+    font-size: 0.9rem;
     color: #475569;
   }
 
   .modal-head .icon-action {
     width: 32px;
     height: 32px;
-    border-radius: 50%;
-    border: 1px solid rgba(15, 23, 42, 0.2);
+    border-radius: 8px;
+    border: 1px solid #e2e8f0;
     background: #ffffff;
     color: #475569;
     display: grid;
     place-items: center;
-    box-shadow: 0 14px 30px rgba(15, 23, 42, 0.15);
+  }
+
+  .modal-head .icon-action:hover {
+    background: #f8fafc;
+    color: #0f172a;
   }
 
   .upload-drop {
-    border: 2px dashed #cbd5f5;
-    border-radius: 22px;
-    padding: 28px;
+    border: 1px dashed #cbd5e1;
+    border-radius: 12px;
+    padding: 24px;
     text-align: center;
-    background: #f5f7fb;
+    background: #f8fafc;
     cursor: pointer;
-    transition: border-color 0.2s ease, box-shadow 0.2s ease;
-    box-shadow: inset 0 0 0 1px rgba(226, 232, 240, 0.8);
+    transition: border-color 0.15s ease;
   }
 
   .upload-drop:hover {
     border-color: #2563eb;
+    background: #ffffff;
   }
 
   .upload-drop input {
@@ -847,38 +879,78 @@ onMounted(() => {
   }
 
   .upload-drop__content i {
-    font-size: 32px;
+    font-size: 28px;
     color: #2563eb;
   }
 
   .field-grid {
     display: grid;
-    gap: 16px;
+    gap: 14px;
   }
 
   .field-grid.two-column {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .field label {
+  .field {
     display: flex;
     flex-direction: column;
     gap: 6px;
   }
 
+  .field label {
+    font-size: 13px;
+    font-weight: 500;
+    color: #334155;
+  }
+
   .field input,
   .field textarea {
-    border-radius: 16px;
-    border: none;
-    padding: 14px 16px;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 11px 14px;
     font-size: 0.95rem;
-    font-family: 'Inter', system-ui, sans-serif;
-    background: #eef2ff;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+    font-family: inherit;
+    background: #ffffff;
+    transition: all 0.15s ease;
+  }
+
+  .field input:focus,
+  .field textarea:focus {
+    outline: none;
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.08);
+    background: #ffffff;
+  }
+
+  .field input::placeholder,
+  .field textarea::placeholder {
+    color: #94a3b8;
   }
 
   .field textarea {
-    min-height: 120px;
+    min-height: 100px;
     resize: vertical;
+  }
+
+  .modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 6px;
+    padding-top: 14px;
+    border-top: 1px solid #f1f5f9;
+  }
+  .province-cell {
+    color: #475569;
+    font-size: 0.88rem;
+    white-space: nowrap;
+  }
+
+  .province-cell .province-icon {
+    color: #2563eb;
+    margin-right: 5px;
+    font-size: 0.8rem;
+    opacity: 0.7;
   }
 </style>

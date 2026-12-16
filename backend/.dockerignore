@@ -1,0 +1,9 @@
+.git
+.gitignore
+.env
+.env.*
+vendor
+node_modules
+*.log
+public/storage
+database/database.sqlite

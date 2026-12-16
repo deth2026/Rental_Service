@@ -1,8 +1,10 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { feedbackApi, ratingApi } from '@/services/api'
-import { getSessionUser } from '@/services/auth'
 import '../../css/Feedback.css'
+
+const { t } = useI18n()
 
 const props = defineProps({
   shopId: {
@@ -17,7 +19,6 @@ const activeTab = ref('feedback') // 'feedback' or 'vehicles'
 
 // Feedback data
 const feedback = ref([])
-const newReply = ref('')
 const selected = ref(null)
 
 // Vehicle ratings data
@@ -29,18 +30,22 @@ const vehicleError = ref(null)
 const fetchFeedback = async () => {
   try {
     loading.value = true
+    error.value = null
     // Pass shop_id if available
-    const params = props.shopId ? { shop_id: props.shopId } : {}
+    const params = { per_page: 500 }
+    if (props.shopId) params.shop_id = props.shopId
     const response = await feedbackApi.getAll(params)
-    const data = response.data.data || response.data || []
-    
+    const raw = response.data?.data || response.data || []
+    const data = Array.isArray(raw) ? raw : []
+
     // Map database fields to expected format
     feedback.value = data.map(f => ({
       id: f.id,
       shop_id: f.shop_id,
-      customer: f.user_name || f.user_id || 'Anonymous',
+      customer: f.user_name ? String(f.user_name) : '',
       customerProfilePicture: f.user_profile_picture || null,
-      date: f.created_at ? new Date(f.created_at).toLocaleDateString('en-GB') : '',
+      createdAt: f.created_at || '',
+      date: formatDate(f.created_at),
       rating: f.rating || 0,
       ratingCount: f.rating_count ?? 1,
       vehicleName: f.vehicle_name || f.subject || 'Vehicle',
@@ -49,7 +54,7 @@ const fetchFeedback = async () => {
     }))
   } catch (err) {
     console.error('Error fetching feedback:', err)
-    error.value = 'Failed to load feedback data'
+    error.value = t('failedToLoadFeedback')
   } finally {
     loading.value = false
   }
@@ -68,7 +73,7 @@ const fetchVehicleRatings = async () => {
     vehicleRatings.value = data
   } catch (err) {
     console.error('Error fetching vehicle ratings:', err)
-    vehicleError.value = 'Failed to load vehicle ratings'
+    vehicleError.value = t('failedToLoadVehicleRatings')
   } finally {
     vehicleLoading.value = false
   }
@@ -100,19 +105,11 @@ const totalVehicleRatings = computed(() => {
   return vehicleRatings.value.reduce((a, b) => a + b.total_ratings, 0)
 })
 
-const openReply = (f) => { 
+const openReply = (f) => {
   selected.value = f
-  newReply.value = f.reply || '' 
 }
 
-const closeReply = () => { 
-  selected.value = null
-  newReply.value = ''
-}
-
-const saveReply = () => { 
-  if (!selected.value) return
-  selected.value.reply = newReply.value
+const closeReply = () => {
   selected.value = null
 }
 
@@ -126,11 +123,14 @@ const formatRatingValue = (value) => {
   return Number(value).toFixed(1)
 }
 
-// Format date for vehicle ratings
-const formatDate = (dateStr) => {
+// Display date (dd/mm/yyyy) — sorting always uses the raw created_at
+function formatDate (dateStr) {
   if (!dateStr) return ''
-  return new Date(dateStr).toLocaleDateString('en-GB')
+  const d = new Date(dateStr)
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB')
 }
+
+const customerLabel = (name) => (name ? String(name) : t('anonymousCustomer'))
 
 // Filter ratings to only show those with comments
 const getRatingsWithComments = (ratings) => {
@@ -146,6 +146,7 @@ const combinedFeedback = computed(() => {
   feedback.value.forEach(f => {
     items.push({
       id: `feedback-${f.id}`,
+      createdAt: f.createdAt,
       date: f.date,
       customer: f.customer,
       customerProfilePicture: f.customerProfilePicture || null,
@@ -165,8 +166,9 @@ const combinedFeedback = computed(() => {
         if (r.comment && r.comment.trim() !== '') {
           items.push({
             id: `rating-${r.id}`,
+            createdAt: r.created_at || '',
             date: formatDate(r.created_at),
-            customer: r.user_name,
+            customer: r.user_name ? String(r.user_name) : '',
             customerProfilePicture: r.user_profile_picture || null,
             rating: r.rating,
             ratingCount: 1,
@@ -181,11 +183,11 @@ const combinedFeedback = computed(() => {
   })
   
   // Sort by date (most recent first)
-  return items.sort((a, b) => {
-    const dateA = new Date(a.date)
-    const dateB = new Date(b.date)
-    return dateB - dateA
-  })
+  const timeOf = (value) => {
+    const time = value ? new Date(value).getTime() : 0
+    return Number.isFinite(time) ? time : 0
+  }
+  return items.sort((a, b) => timeOf(b.createdAt) - timeOf(a.createdAt))
 })
 
 // Search functionality
@@ -194,20 +196,20 @@ const searchQuery = ref('')
 // Filtered feedback based on search
 const filteredFeedback = computed(() => {
   if (!searchQuery.value.trim()) return combinedFeedback.value
-  const query = searchQuery.value.toLowerCase()
-  return combinedFeedback.value.filter(f => 
-    (f.customer && f.customer.toLowerCase().includes(query)) ||
-    (f.vehicleName && f.vehicleName.toLowerCase().includes(query)) ||
-    (f.comment && f.comment.toLowerCase().includes(query))
+  const query = searchQuery.value.trim().toLowerCase()
+  return combinedFeedback.value.filter(f =>
+    String(f.customer || '').toLowerCase().includes(query) ||
+    String(f.vehicleName || '').toLowerCase().includes(query) ||
+    String(f.comment || '').toLowerCase().includes(query)
   )
 })
 
 // Filtered vehicle ratings based on search
 const filteredVehicleRatings = computed(() => {
   if (!searchQuery.value.trim()) return vehicleRatings.value
-  const query = searchQuery.value.toLowerCase()
-  return vehicleRatings.value.filter(v => 
-    v.vehicle_name && v.vehicle_name.toLowerCase().includes(query)
+  const query = searchQuery.value.trim().toLowerCase()
+  return vehicleRatings.value.filter(v =>
+    String(v.vehicle_name || '').toLowerCase().includes(query)
   )
 })
 
@@ -232,8 +234,8 @@ const getRatingDistribution = (ratings) => {
   <div class="reviews-container">
     <!-- Page Title -->
     <div class="page-header">
-      <h1 class="page-title">Reviews & Feedback</h1>
-      <p class="page-subtitle">Manage customer feedback and vehicle ratings</p>
+      <h1 class="page-title">{{ $t('reviewsFeedback') }}</h1>
+      <p class="page-subtitle">{{ $t('manageCustomerFeedbackAndVehicleRatings') }}</p>
     </div>
     <!-- Tab Navigation -->
     <div class="tab-navigation">
@@ -245,9 +247,7 @@ const getRatingDistribution = (ratings) => {
         >
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-          </svg>
-          Customer Feedback
-          <span class="tab-badge" v-if="combinedFeedback.length">{{ combinedFeedback.length }}</span>
+          </svg>{{ $t('customerFeedback') }}<span class="tab-badge" v-if="combinedFeedback.length">{{ combinedFeedback.length }}</span>
         </button>
         <button 
           class="tab-btn" 
@@ -259,9 +259,7 @@ const getRatingDistribution = (ratings) => {
             <path d="M6 12l2-5h8l2 5"></path>
             <circle cx="7" cy="17" r="2"></circle>
             <circle cx="17" cy="17" r="2"></circle>
-          </svg>
-          Vehicle Ratings
-          <span class="tab-badge" v-if="totalVehicleRatings">{{ totalVehicleRatings }}</span>
+          </svg>{{ $t('vehicleRatings') }}<span class="tab-badge" v-if="totalVehicleRatings">{{ totalVehicleRatings }}</span>
         </button>
       </div>
       <div class="search-bar" v-if="(activeTab === 'vehicles' && vehicleRatings.length > 0) || (activeTab === 'feedback' && combinedFeedback.length > 0)">
@@ -273,7 +271,8 @@ const getRatingDistribution = (ratings) => {
           <input 
             type="text" 
             v-model="searchQuery" 
-            placeholder="Search customer or vehicle name..." 
+:placeholder="$t('searchCustomerOrVehicle')"
+            :aria-label="$t('searchCustomerOrVehicle')"
             class="search-input"
           />
         </div>
@@ -285,29 +284,32 @@ const getRatingDistribution = (ratings) => {
       <!-- Loading State -->
       <div v-if="loading" class="loading-state">
         <div class="spinner"></div>
-        <p>Loading reviews...</p>
+        <p>{{ $t('loadingReviews') }}</p>
       </div>
       
       <!-- Error State -->
       <div v-else-if="error" class="error-state">
         <p>{{ error }}</p>
-        <button class="retry-btn" @click="fetchFeedback">Retry</button>
+        <button class="retry-btn" @click="fetchFeedback">{{ $t('retry') }}</button>
       </div>
 
       <!-- Reviews Table -->
       <div v-else class="reviews-table-wrapper">
         <div class="feedback-card">
           <div class="feedback-card-heading">
-            <h2>Feedback</h2>
-            <p>All reviews, starting with the most recent, are listed here.</p>
+            <h2>{{ $t('feedback') }}</h2>
+            <p>{{ $t('allReviewsStartingWithTheMostRecentAreListedHere') }}</p>
           </div>
           <div class="feedback-table">
             <div class="feedback-table-row header">
-              <div class="cell date">Date</div>
-              <div class="cell provider">Provider</div>
-              <div class="cell vehicle">Vehicle</div>
-              <div class="cell rating">Rating</div>
-              <div class="cell comment">Comment</div>
+              <div class="cell date">{{ $t('date') }}</div>
+              <div class="cell provider">{{ $t('customer') }}</div>
+              <div class="cell vehicle">{{ $t('vehicle') }}</div>
+              <div class="cell rating">{{ $t('rating') }}</div>
+              <div class="cell comment">{{ $t('comment2') }}</div>
+            </div>
+            <div v-if="!filteredFeedback.length" class="feedback-empty">
+              {{ searchQuery.trim() ? $t('noResultsFound') : $t('noFeedbackYet') }}
             </div>
             <div v-for="f in filteredFeedback" :key="f.id" class="feedback-table-row">
               <div class="cell date">
@@ -316,11 +318,11 @@ const getRatingDistribution = (ratings) => {
               </div>
               <div class="cell provider">
                 <div class="table-avatar" :class="{ 'has-image': f.customerProfilePicture }">
-                  <img v-if="f.customerProfilePicture" :src="f.customerProfilePicture" :alt="f.customer" class="avatar-image" />
-                  <span v-else>{{ f.customer ? f.customer.charAt(0).toUpperCase() : 'A' }}</span>
+                  <img v-if="f.customerProfilePicture" :src="f.customerProfilePicture" :alt="customerLabel(f.customer)" class="avatar-image" />
+                  <span v-else>{{ customerLabel(f.customer).charAt(0).toUpperCase() }}</span>
                 </div>
                 <div>
-                  <div class="provider-name">{{ f.customer || 'Anonymous' }}</div>
+                  <div class="provider-name">{{ customerLabel(f.customer) }}</div>
                 </div>
               </div>
               <div class="cell vehicle-name">
@@ -338,7 +340,7 @@ const getRatingDistribution = (ratings) => {
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M4 4h16v12H5.17L4 17.17z"></path>
                   </svg>
-                  <span class="comment-label">View</span>
+                  <span class="comment-label">{{ $t('view') }}</span>
                 </div>
               </div>
             </div>
@@ -352,13 +354,13 @@ const getRatingDistribution = (ratings) => {
       <!-- Loading State -->
       <div v-if="vehicleLoading" class="loading-state">
         <div class="spinner"></div>
-        <p>Loading vehicle ratings...</p>
+        <p>{{ $t('loadingVehicleRatings') }}</p>
       </div>
       
       <!-- Error State -->
       <div v-else-if="vehicleError" class="error-state">
         <p>{{ vehicleError }}</p>
-        <button class="retry-btn" @click="fetchVehicleRatings">Retry</button>
+        <button class="retry-btn" @click="fetchVehicleRatings">{{ $t('retry') }}</button>
       </div>
 
       <!-- Vehicle Ratings Table -->
@@ -372,7 +374,7 @@ const getRatingDistribution = (ratings) => {
               </svg>
             </div>
             <div class="stat-value">{{ vehicleAvgRating }}</div>
-            <div class="stat-label">Average Rating</div>
+            <div class="stat-label">{{ $t('avgRating') }}</div>
             <div class="star-rating small">
               <span v-for="(filled, index) in getStars(Math.round(vehicleAvgRating))" :key="index" class="star" :class="{ filled: filled }">
                 ★
@@ -387,7 +389,7 @@ const getRatingDistribution = (ratings) => {
               </svg>
             </div>
             <div class="stat-value">{{ totalVehicleRatings }}</div>
-            <div class="stat-label">Total Reviews</div>
+            <div class="stat-label">{{ $t('totalReviews') }}</div>
           </div>
           <div class="stat-card border-purple">
             <div class="stat-icon secondary">
@@ -399,7 +401,7 @@ const getRatingDistribution = (ratings) => {
               </svg>
             </div>
             <div class="stat-value">{{ vehicleRatings.filter(v => v.total_ratings > 0).length }}</div>
-            <div class="stat-label">Vehicles Rated</div>
+            <div class="stat-label">{{ $t('vehiclesRated') }}</div>
           </div>
         </div>
 
@@ -409,8 +411,8 @@ const getRatingDistribution = (ratings) => {
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
               <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
             </svg>
-            <p>No vehicle ratings yet</p>
-            <p class="empty-subtitle">Customer ratings will appear here after completing rentals</p>
+            <p>{{ $t('noVehicleRatingsYet') }}</p>
+            <p class="empty-subtitle">{{ $t('customerRatingsWillAppearHereAfterCompletingRentals') }}</p>
           </div>
         </div>
 
@@ -457,8 +459,8 @@ const getRatingDistribution = (ratings) => {
     <div v-if="selected" class="modal-overlay" @click.self="closeReply">
       <div class="modal-content">
         <div class="modal-header">
-          <h2>The comment from  {{ selected.customer }}</h2>
-          <button class="close-btn" @click="closeReply">
+          <h2>{{ $t('commentFrom', { name: customerLabel(selected.customer) }) }}</h2>
+          <button class="close-btn" @click="closeReply" :aria-label="$t('close')">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <line x1="18" y1="6" x2="6" y2="18"></line>
               <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -481,17 +483,24 @@ const getRatingDistribution = (ratings) => {
 </template>
 
 <style scoped>
+.feedback-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: #64748b;
+  font-size: 0.9rem;
+}
+
 /* Page Header */
 .page-header {
   margin-bottom: 24px;
 }
 
 .page-title {
-  font-size: 2rem;
+  font-size: 1.3rem;
   font-weight: 700;
   color: #1e293b;
   margin: 0;
-  background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #2563eb 100%);
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -500,7 +509,7 @@ const getRatingDistribution = (ratings) => {
 .page-subtitle {
   color: #64748b;
   margin: 4px 0 0 0;
-  font-size: 0.9375rem;
+  font-size: 0.88rem;
 }
 
 /* Search Bar */
@@ -528,14 +537,14 @@ const getRatingDistribution = (ratings) => {
   padding: 12px 16px 12px 44px;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
-  font-size: 0.9375rem;
+  font-size: 0.85rem;
   background: #fff;
   transition: all 0.2s;
 }
 
 .search-input:focus {
   outline: none;
-  border-color: #3b82f6;
+  border-color: #2563eb;
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
 }
 
@@ -568,11 +577,11 @@ const getRatingDistribution = (ratings) => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 14px 24px;
+  padding: 10px 20px;
   border: none;
   background: transparent;
   color: #64748b;
-  font-size: 0.9375rem;
+  font-size: 0.85rem;
   font-weight: 600;
   cursor: pointer;
   border-radius: 12px;
@@ -591,7 +600,7 @@ const getRatingDistribution = (ratings) => {
 
 .tab-btn.active {
   color: #fff;
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #2563eb 100%);
   box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4);
 }
 
@@ -643,15 +652,15 @@ const getRatingDistribution = (ratings) => {
 
 .stat-card.main-stat {
   background: #fff;
-  border: 2px solid #3b82f6;
+  border: 2px solid #2563eb;
 }
 
 .stat-card.border-green {
-  border: 2px solid #22c55e;
+  border: 2px solid #16a34a;
 }
 
 .stat-card.border-purple {
-  border: 2px solid #a855f7;
+  border: 2px solid #2563eb;
 }
 
 .stat-icon {
@@ -663,17 +672,17 @@ const getRatingDistribution = (ratings) => {
   justify-content: center;
   background: rgba(59, 130, 246, 0.1);
   border-radius: 10px;
-  color: #3b82f6;
+  color: #2563eb;
 }
 
 .stat-icon.secondary {
-  background: rgba(99, 102, 241, 0.1);
-  color: #6366f1;
+  background: rgba(37, 99, 235, 0.1);
+  color: #2563eb;
 }
 
 .stat-card.main-stat .stat-icon {
   background: rgba(59, 130, 246, 0.1);
-  color: #3b82f6;
+  color: #2563eb;
 }
 
 .stat-icon svg {
@@ -682,7 +691,7 @@ const getRatingDistribution = (ratings) => {
 }
 
 .stat-value {
-  font-size: 1.25rem;
+  font-size: 1.1rem;
   font-weight: 700;
   line-height: 1;
   color: #343b1e;
@@ -690,7 +699,7 @@ const getRatingDistribution = (ratings) => {
 
 .stat-card.main-stat .stat-value {
   color: #1e293b;
-  font-size: 1.25rem;
+  font-size: 1.1rem;
 }
 
 .stat-card.main-stat .stat-label {
@@ -698,7 +707,7 @@ const getRatingDistribution = (ratings) => {
 }
 
 .stat-label {
-  font-size: 0.875rem;
+  font-size: 0.8rem;
   color: #64748b;
   margin-top: 4px;
   font-weight: 700;
@@ -718,7 +727,7 @@ const getRatingDistribution = (ratings) => {
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #2563eb 100%);
   color: #fff;
   display: flex;
   align-items: center;
@@ -740,29 +749,29 @@ const getRatingDistribution = (ratings) => {
 }
 
 .feedback-card {
-  background: linear-gradient(180deg, #fefefe 0%, #eef2ff 100%);
+  background: linear-gradient(180deg, #fefefe 0%, #eff6ff 100%);
   border: none;
-  border-radius:25px;
-  padding: 28px;
-  box-shadow: 0 30px 60px rgba(15, 23, 42, 0.12);
+  border-radius: 20px;
+  padding: 20px;
+  box-shadow: 0 20px 45px rgba(15, 23, 42, 0.1);
 }
 
 .feedback-card-heading h2 {
   margin: 0;
-  font-size: 1.5rem;
-  color: #111827;
+  font-size: 1.15rem;
+  color: #0f172a;
   font-weight: 700;
 }
 
 .feedback-card-heading p {
   margin: 6px 0 0;
-  color: #6b7280;
-  font-size: 0.95rem;
+  color: #64748b;
+  font-size: 0.88rem;
 }
 
 .feedback-table {
-  margin-top: 20px;
-  border-radius: 28px;
+  margin-top: 18px;
+  border-radius: 20px;
   overflow: hidden;
   background: #fff;
   position: relative;
@@ -774,7 +783,7 @@ const getRatingDistribution = (ratings) => {
   content: '';
   position: absolute;
   inset: 0;
-  border-radius: 28px;
+  border-radius: 20px;
   border: 1px solid rgba(59, 130, 246, 0.12);
   pointer-events: none;
 }
@@ -783,7 +792,7 @@ const getRatingDistribution = (ratings) => {
   display: grid;
   grid-template-columns: 1.2fr 2.2fr 1.2fr 1fr 1.5fr 1fr;
   gap: 18px;
-  padding: 16px 24px;
+  padding: 12px 16px;
   align-items: center;
   background: #fff;
   position: relative;
@@ -852,7 +861,7 @@ const getRatingDistribution = (ratings) => {
 .cell.vehicle-name div {
   font-weight: 600;
   color: #0f172a;
-  font-size: 1.2rem;
+  font-size: 0.95rem;
 }
 
 .cell .label {
@@ -866,7 +875,7 @@ const getRatingDistribution = (ratings) => {
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: radial-gradient(circle at 30% 30%, #38bdf8, #6366f1);
+  background: radial-gradient(circle at 30% 30%, #38bdf8, #2563eb);
   color: #fff;
   display: flex;
   align-items: center;
@@ -925,11 +934,11 @@ const getRatingDistribution = (ratings) => {
 
 .rating-stars .star {
   font-size: 1rem;
-  color: #d1d5db;
+  color: #cbd5e1;
 }
 
 .rating-stars .star.filled {
-  color: #f59e0b;
+  color: #d97706;
 }
 
 .rating-pill {
@@ -967,19 +976,19 @@ const getRatingDistribution = (ratings) => {
 
 .comment-label {
   text-transform: uppercase;
-  font-size: 1rem;
-  letter-spacing: 0.1em;
+  font-size: 0.82rem;
+  letter-spacing: 0.08em;
   color: #0f172a;
 }
 
 .comment-icon:hover {
-  color: #111827;
+  color: #0f172a;
 }
 
 .table-action-btn {
   background: transparent;
   border: none;
-  color: #1f2937;
+  color: #1e293b;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -1062,7 +1071,7 @@ const getRatingDistribution = (ratings) => {
 }
 
 .vehicle-name {
-  font-size: 1.1rem;
+  font-size: 0.95rem;
   font-weight: 700;
   color: #1e293b;
   display: inline;
@@ -1077,7 +1086,7 @@ const getRatingDistribution = (ratings) => {
 .rating-value {
   font-weight: 700;
   color: #1e293b;
-  font-size: 1.125rem;
+  font-size: 1rem;
 }
 
 .rating-count {
@@ -1111,7 +1120,7 @@ const getRatingDistribution = (ratings) => {
 
 .progress-fill {
   height: 100%;
-  background: linear-gradient(135deg, #facc15 0%, #f59e0b 100%);
+  background: linear-gradient(135deg, #facc15 0%, #d97706 100%);
   border-radius: 4px;
   transition: width 0.5s ease;
 }
@@ -1134,7 +1143,7 @@ const getRatingDistribution = (ratings) => {
 .reviews-title svg {
   width: 20px;
   height: 20px;
-  color: #3b82f6;
+  color: #2563eb;
 }
 
 .rating-item {
@@ -1206,7 +1215,7 @@ const getRatingDistribution = (ratings) => {
   width: 48px;
   height: 48px;
   border: 4px solid #e2e8f0;
-  border-top-color: #3b82f6;
+  border-top-color: #2563eb;
   border-radius: 50%;
   animation: spin 1s linear infinite;
 }
@@ -1312,7 +1321,7 @@ const getRatingDistribution = (ratings) => {
 
 .reply-form textarea:focus {
   outline: none;
-  border-color: #3b82f6;
+  border-color: #2563eb;
 }
 
 .modal-footer {
@@ -1345,7 +1354,7 @@ const getRatingDistribution = (ratings) => {
   padding: 12px 24px;
   border: none;
   border-radius: 12px;
-  background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #2563eb 100%);
   color: #fff;
   font-size: 0.9375rem;
   font-weight: 600;

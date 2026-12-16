@@ -2,7 +2,10 @@ import axios from 'axios';
 import axiosRetry from 'axios-retry';
 
 const api = axios.create({
-  baseURL: 'http://127.0.0.1:8000/api',
+  // Overridable via VITE_API_BASE_URL at build time (e.g. https://chongchoul.online/api).
+  // Defaults to a same-origin relative path: works in dev through the Vite proxy
+  // and in production because the Laravel backend is served from the same domain.
+  baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
   headers: {
     'Content-Type': 'application/json',
     'Accept': 'application/json'
@@ -17,14 +20,9 @@ api.interceptors.request.use((config) => {
   const nextConfig = { ...config };
   const authToken = getStoredToken();
 
-  console.log('API Interceptor: Token from localStorage:', authToken ? 'present' : 'missing');
-
   if (authToken) {
     nextConfig.headers = nextConfig.headers || {};
     nextConfig.headers.Authorization = `Bearer ${authToken}`;
-    console.log('API Interceptor: Authorization header set');
-  } else {
-    console.log('API Interceptor: No token found, skipping Authorization header');
   }
 
   // Add timeout for performance
@@ -39,17 +37,19 @@ nextConfig.timeout = 30000; // 30s
 });
 
 // Add automatic retry for network errors
+// Retry only read requests (GET/HEAD/OPTIONS). Retrying POST/PUT/DELETE can
+// create duplicate bookings or payments when the server already handled the first try.
+// Retries also smooth over Render free-tier cold starts.
 axiosRetry(api, {
-retries: 5,
+  retries: 3,
   retryDelay: axiosRetry.exponentialDelay,
   retryCondition: (error) => {
-    return error.code === 'ECONNABORTED' || 
-           error.message === 'Network Error' || 
+    const method = String(error.config?.method || 'get').toLowerCase();
+    if (!['get', 'head', 'options'].includes(method)) return false;
+    return error.code === 'ECONNABORTED' ||
+           error.message === 'Network Error' ||
            error.response?.status >= 500;
   },
-  onRetry: (retryCount, error) => {
-    console.log(`Retrying API call (${retryCount}/3):`, error.message);
-  }
 });
 
 // Vehicle API calls
@@ -68,6 +68,7 @@ export const vehicleApi = {
 // Shop API calls
 export const shopApi = {
   getAll: () => api.get('/shops'),
+  getMyShop: () => api.get('/my-shop'),
   getById: (id) => api.get(`/shops/${id}`),
   create: (data) => api.post('/shops', data),
   update: (id, data) => {
@@ -82,7 +83,10 @@ export const shopApi = {
 
 // City API calls
 export const cityApi = {
-  getAll: () => api.get('/cities')
+  getAll: () => api.get('/cities'),
+  create: (data) => api.post('/cities', data),
+  update: (id, data) => api.put(`/cities/${id}`, data),
+  delete: (id) => api.delete(`/cities/${id}`)
 };
 
 // Category API calls
@@ -172,6 +176,7 @@ export const bookingApi = {
 export const ratingApi = {
   getVehicleRatings: (params) => api.get('/vehicle-ratings', { params }),
   getVehicleRatingsSummary: (params) => api.get('/vehicle-ratings-summary', { params }),
+  getVehicleSummary: (vehicleId) => api.get('/vehicle-ratings-summary', { params: { vehicle_id: vehicleId } }),
   create: (bookingId, data) => api.post(`/bookings/${bookingId}/rating`, data)
 };
 

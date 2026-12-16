@@ -11,28 +11,21 @@
       <div class="location-popup-card" :class="{ 'is-loading': loading }">
         <div class="status-icon" aria-hidden="true">
           <i v-if="loading" class="fa-solid fa-spinner fa-spin"></i>
-          <template v-else>
-            <span class="cross-line cross-line--one"></span>
-            <span class="cross-line cross-line--two"></span>
-          </template>
+          <i v-else class="fa-solid fa-location-dot"></i>
         </div>
 
-        <h2 id="location-title">Enable Location</h2>
-        <p id="location-message" class="subtitle">
-          Allow location so we can show shops near you.
-        </p>
-        <p class="detail-text">
-          Your location is only used to improve nearby shop results and route accuracy.
-        </p>
+        <h2 id="location-title">{{ $t('enableLocation') }}</h2>
+        <p id="location-message" class="subtitle">{{ $t('allowLocationSoWeCanShowShopsNearYou') }}</p>
+        <p class="detail-text">{{ $t('yourLocationIsOnlyUsedToImproveNearbyShopResultsAndRouteAccuracy') }}</p>
 
         <div class="actions">
           <button type="button" class="cancel-btn" @click="$emit('close')" :disabled="loading">
             <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-            <span>Cancel</span>
+            <span>{{ $t('notNow') }}</span>
           </button>
           <button type="button" class="allow-btn" @click="$emit('confirm')" :disabled="loading">
             <i class="fa-solid fa-check" aria-hidden="true"></i>
-            <span>{{ loading ? 'Allowing...' : 'Allow' }}</span>
+            <span>{{ loading ? $t('allowingLocation') : $t('allowLocationShort') }}</span>
           </button>
         </div>
 
@@ -93,9 +86,9 @@ defineEmits(['confirm', 'close'])
   border-radius: 999px;
   display: grid;
   place-items: center;
-  background: linear-gradient(180deg, #fce7e7 0%, #fde2e2 100%);
-  color: #dc2626;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 12px 20px rgba(220, 38, 38, 0.16);
+  background: #eff6ff;
+  color: #2563eb;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 12px 20px rgba(37, 99, 235, 0.14);
   position: relative;
 }
 
@@ -104,7 +97,7 @@ defineEmits(['confirm', 'close'])
   position: absolute;
   inset: 6px;
   border-radius: 999px;
-  border: 1px solid rgba(220, 38, 38, 0.18);
+  border: 1px solid rgba(37, 99, 235, 0.18);
 }
 
 .cross-line {
@@ -190,15 +183,23 @@ h2 {
 }
 
 .cancel-btn {
-  color: #ffffff;
-  background: linear-gradient(180deg, #ef4444 0%, #dc2626 100%);
-  box-shadow: 0 10px 18px rgba(220, 38, 38, 0.26);
+  color: #334155;
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+
+.cancel-btn:hover:not(:disabled) {
+  background: #f8fafc;
 }
 
 .allow-btn {
   color: #ffffff;
-  background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
-  box-shadow: 0 10px 18px rgba(22, 163, 74, 0.26);
+  background: #2563eb;
+  box-shadow: 0 10px 18px rgba(37, 99, 235, 0.24);
+}
+
+.allow-btn:hover:not(:disabled) {
+  background: #1d4ed8;
 }
 
 .cancel-btn i,
@@ -222,7 +223,7 @@ h2 {
 
 .is-loading .status-icon {
   color: #2563eb;
-  background: linear-gradient(180deg, #dbeafe 0%, #e2e8f0 100%);
+  background: #eff6ff;
 }
 
 @media (max-width: 640px) {

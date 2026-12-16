@@ -1,9 +1,23 @@
 import { computed, ref } from 'vue'
 import api from '@/services/api'
 
+// Local initials avatar (data-URI SVG) — names are never sent to a third-party service
+const escapeXml = (value) =>
+  String(value).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]))
+
 const normalizeAvatar = (name = 'Notification') => {
-  const sanitized = encodeURIComponent(name.trim() || 'Notification')
-  return `https://ui-avatars.com/api/?name=${sanitized}&background=7c3aed&color=fff&rounded=true`
+  const parts = String(name || '').trim().split(/\s+/).filter(Boolean)
+  const initials = parts.length === 0
+    ? 'N'
+    : parts.length === 1
+      ? parts[0].slice(0, 2).toUpperCase()
+      : `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">' +
+    '<circle cx="32" cy="32" r="32" fill="#2563eb"/>' +
+    `<text x="50%" y="50%" dy=".35em" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="24" font-weight="600" fill="#ffffff">${escapeXml(initials)}</text>` +
+    '</svg>'
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 }
 
 const parseId = (value) => {
@@ -102,20 +116,30 @@ const buildQueryParams = (shopId, extraParams = {}) => {
   return params
 }
 
-const loadNotifications = async (shopId = null, extraParams = {}) => {
-  if (isLoading.value) return
-  isLoading.value = true
-  error.value = ''
+// options.silent: background polls must not toggle the shared isLoading flag
+// (otherwise every poll flashes the "Loading…" state in the UI).
+let inFlight = false
+const loadNotifications = async (shopId = null, extraParams = {}, options = {}) => {
+  const silent = Boolean(options?.silent)
+  if (inFlight) return
+  inFlight = true
+  if (!silent) isLoading.value = true
+  if (!silent) error.value = ''
   try {
     const response = await api.get('/notifications', {
       params: buildQueryParams(shopId, extraParams)
     })
     const payload = Array.isArray(response?.data) ? response.data : []
     notifications.value = payload.map(normalizeNotification)
+    if (silent) error.value = ''
   } catch (err) {
-    error.value = err?.response?.data?.message || err?.message || 'Unable to load notifications.'
+    // A failed background poll keeps the last good list instead of showing an error
+    if (!silent) {
+      error.value = err?.response?.data?.message || err?.message || 'Unable to load notifications.'
+    }
   } finally {
-    isLoading.value = false
+    inFlight = false
+    if (!silent) isLoading.value = false
   }
 }
 

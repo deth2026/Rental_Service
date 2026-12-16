@@ -156,7 +156,8 @@ class Vehicle extends Model
         }
         
         // If only 1 vehicle, check for active bookings
-        $activeStatuses = ['pending', 'confirmed', 'rented', 'completed'];
+        // Finished bookings (completed/cancelled) must not block the vehicle forever.
+        $activeStatuses = ['pending', 'pending_payment', 'confirmed', 'paid', 'rented'];
         $hasActiveBooking = Booking::where('vehicle_id', $this->id)
             ->whereIn('status', $activeStatuses)
             ->exists();

@@ -1,6 +1,9 @@
 <script setup>
+import { API_ORIGIN } from '@/services/apiBase'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import { useI18n } from "vue-i18n";
+import ShopDashboard from "./ShopDashboard.vue";
 import Bookings from "./Bookings.vue";
 import Payments from "./Payments.vue";
 import ReviewsFeedback from "./Review_Feedback.vue";
@@ -8,43 +11,89 @@ import Coupons from "./Coupons.vue";
 import MyShop from "./myShop.vue";
 import Setting from "./setting.vue";
 import NotificationOwner from "./Notification_owner.vue";
-import api, { bookingApi, shopApi, vehicleApi } from "@/services/api";
+import api, { shopApi, vehicleApi } from "@/services/api";
 import { getSessionUser, logoutUser } from "@/services/auth";
-import NotificationMenu from "@/components/NotificationMenu.vue";
 import { useNotifications } from "@/composables/useNotifications";
+import LanguageSwitcher from "@/components/LanguageSwitcher.vue";
+import { useToast } from "@/composables/useToast";
+import "../../css/shop-dark.css";
 
-// Toast notifications
+const { t, locale } = useI18n();
+
 const router = useRouter();
-const logoUrl = "/Images/logo.png";
+const logoUrl = "/Images/logo-removebg.png";
 const route = useRoute();
 const SHOP_DASHBOARD_THEME_KEY = "shop-dashboard-theme";
-const toast = ref({ show: false, message: "", type: "success" });
-const showToast = (message, type = "success") => {
-  toast.value = { show: true, message, type };
-  setTimeout(() => (toast.value.show = false), 100);
-};
+// Toasts are rendered globally by ToastStack (App.vue)
+const { showToast: pushToast } = useToast();
+const showToast = (message, type = "success") => pushToast(message, type);
 
-const { unreadCount } = useNotifications();
-const showNotifications = ref(false);
-const notificationRoot = ref(null);
+const { unreadCount, loadNotifications } = useNotifications();
+let notificationPollTimer = null;
 const isDarkMode = ref(false);
 
+const SOUND_KEY_PREFIX = 'settings_notification_sound_';
+
+const playNotificationSound = () => {
+  // Check user preference in localStorage before playing
+  try {
+    const storedUser = JSON.parse(localStorage.getItem('user') || '{}');
+    const pref = localStorage.getItem(`${SOUND_KEY_PREFIX}${storedUser.id}`);
+    if (pref === '0') return; // Sound disabled
+  } catch { /* ignore */ }
+
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const now = ctx.currentTime;
+
+    // First tone (C5 ~ 523Hz) - gentle sine chime
+    const osc1 = ctx.createOscillator();
+    const gain1 = ctx.createGain();
+    osc1.type = 'sine';
+    osc1.frequency.value = 523.25;
+    gain1.gain.setValueAtTime(0, now);
+    gain1.gain.linearRampToValueAtTime(0.08, now + 0.04);
+    gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+    osc1.connect(gain1);
+    gain1.connect(ctx.destination);
+    osc1.start(now);
+    osc1.stop(now + 0.25);
+
+    // Second tone (E5 ~ 659Hz) - harmony, slightly delayed
+    const osc2 = ctx.createOscillator();
+    const gain2 = ctx.createGain();
+    osc2.type = 'sine';
+    osc2.frequency.value = 659.25;
+    gain2.gain.setValueAtTime(0, now + 0.05);
+    gain2.gain.linearRampToValueAtTime(0.05, now + 0.09);
+    gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    osc2.connect(gain2);
+    gain2.connect(ctx.destination);
+    osc2.start(now + 0.05);
+    osc2.stop(now + 0.35);
+
+    // Auto-close after sound finishes
+    setTimeout(() => { ctx.close().catch(() => {}); }, 500);
+  } catch {
+    // Audio not available - silently ignore
+  }
+};
+
+// Watch for new unread notifications and play sound
+watch(unreadCount, (newCount, oldCount) => {
+  if (newCount > oldCount && oldCount !== undefined) {
+    playNotificationSound();
+  }
+});
+
 const themeModeLabel = computed(() =>
-  isDarkMode.value ? "Dark mode" : "Light mode",
+  isDarkMode.value ? t('darkMode') : t('lightMode'),
 );
 
 const badgeLabel = computed(() => {
   if (!unreadCount.value) return "";
   return unreadCount.value > 9 ? "9+" : String(unreadCount.value);
 });
-
-const toggleNotifications = () => {
-  showNotifications.value = !showNotifications.value;
-};
-
-const closeNotifications = () => {
-  showNotifications.value = false;
-};
 
 const loadStoredTheme = () => {
   try {
@@ -68,29 +117,31 @@ const goToOwnerNotifications = () => {
   router.push({ name: "shop-notifications" })
 }
 
-const handleDocumentClick = (event) => {
-  if (
-    showNotifications.value &&
-    notificationRoot.value &&
-    !notificationRoot.value.contains(event.target)
-  ) {
-    closeNotifications();
-  }
-};
-
-const sections = [
-  { id: "dashboard", label: "Dashboard", icon: "dashboard" },
-  { id: "my-shop", label: "My Shop", icon: "building" },
-  { id: "vehicles", label: "Vehicles", icon: "motorcycle" },
-  { id: "bookings", label: "Bookings", icon: "calendar-check" },
-  { id: "payments", label: "Payments", icon: "wallet" },
-  { id: "reviews", label: "Reviews & Feedback", icon: "message-star" },
-  { id: "coupons", label: "Coupons", icon: "ticket" },
-  { id: "notifications", label: "Notifications", icon: "bell" },
-  { id: "settings", label: "Settings", icon: "settings" },
-];
+const sections = computed(() => [
+  { id: "dashboard", label: t('dashboard'), icon: "dashboard" },
+  { id: "my-shop", label: t('myShop'), icon: "building" },
+  { id: "vehicles", label: t('vehicles'), icon: "motorcycle" },
+  { id: "bookings", label: t('bookings'), icon: "calendar-check" },
+  { id: "payments", label: t('payments'), icon: "wallet" },
+  { id: "reviews", label: t('reviewsFeedback'), icon: "message-star" },
+  { id: "coupons", label: t('coupons'), icon: "ticket" },
+  { id: "notifications", label: t('notifications'), icon: "bell" },
+  { id: "settings", label: t('shopSettings'), icon: "settings" },
+]);
 
 const active = ref("dashboard");
+// Tab the Bookings section opens on (e.g. "pending" from the dashboard's "Review now").
+const bookingsInitialTab = ref("all");
+watch(active, (section, previous) => {
+  if (previous === "bookings" && section !== "bookings") bookingsInitialTab.value = "all";
+  // Keep the address bar in step: /shop/notifications only while Notifications is open,
+  // so a refresh on another section does not jump back to Notifications.
+  if (section !== "notifications" && route.name === "shop-notifications") {
+    router.replace({ name: "dashboard" }).catch(() => {});
+  } else if (section === "notifications" && route.name === "dashboard") {
+    router.replace({ name: "shop-notifications" }).catch(() => {});
+  }
+});
 const isSidebarCollapsed = ref(false);
 const sidebarWidth = computed(() => (isSidebarCollapsed.value ? 84 : 272));
 const sessionUser = ref(getSessionUser() || {});
@@ -127,10 +178,22 @@ const normalizeAvatarUrl = (url) => {
 
 const normalizeVehicleImageUrl = (url) => {
   if (!url) return "";
-  if (/^https?:\/\//.test(url) || /^data:image\//.test(url)) return url;
+  if (/^https?:\/\//.test(url) || /^data:image\//.test(url)) {
+    const originValue = apiOrigin.value;
+    // Check if current origin matches or the URL host is bogus (localhost without port)
+    try {
+      const urlObj = new URL(url);
+      const currentOrigin = window.location.origin;
+      if (urlObj.hostname === 'localhost' && !currentOrigin.includes('localhost:8000') && !currentOrigin.includes('127.0.0.1:8000')) {
+        // Replace wrong host with API origin
+        return url.replace(urlObj.origin, originValue);
+      }
+    } catch { /* ignore invalid URLs */ }
+    return url;
+  }
   const normalized = String(url).replace(/^\/+/, "");
   if (normalized.startsWith("storage/")) return `/${normalized}`;
-  if (normalized.startsWith("vehicles/")) return `/storage/${normalized}`;
+  if (normalized.startsWith("vehicles/")) return `${API_ORIGIN}/storage/${normalized}`;
   return `/${normalized}`;
 };
 
@@ -149,37 +212,19 @@ const displayInitials = computed(() => {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 });
 
-const userMenuTimer = ref(null);
-
-const clearUserMenuTimer = () => {
-  if (userMenuTimer.value) {
-    clearTimeout(userMenuTimer.value);
-    userMenuTimer.value = null;
-  }
-};
-
-const scheduleUserMenuAutoClose = () => {
-  clearUserMenuTimer();
-  userMenuTimer.value = setTimeout(() => {
+// Close the user menu when clicking anywhere outside of it
+const userBoxRef = ref(null);
+const onDocumentClick = (event) => {
+  if (!showUserMenu.value) return;
+  if (userBoxRef.value && !userBoxRef.value.contains(event.target)) {
     showUserMenu.value = false;
-    userMenuTimer.value = null;
-  }, 2000);
+  }
+};
+const onDocumentKeydown = (event) => {
+  if (event.key === "Escape") showUserMenu.value = false;
 };
 
-watch(showUserMenu, (isOpen) => {
-  if (isOpen) {
-    scheduleUserMenuAutoClose();
-  } else {
-    clearUserMenuTimer();
-  }
-});
 
-watch(
-  () => router.currentRoute.value.fullPath,
-  () => {
-    closeNotifications();
-  }
-);
 
 watch(isDarkMode, (enabled) => {
   try {
@@ -196,7 +241,7 @@ watch(
   () => route.meta.defaultSection,
   (section) => {
     if (!section) return;
-    const matching = sections.find((s) => s.id === section);
+    const matching = sections.value.find((s) => s.id === section);
     if (matching) {
       active.value = section;
     }
@@ -209,7 +254,7 @@ let initializeShopData = async () => {}
 const refreshSessionUser = () => {
   sessionUser.value = getSessionUser() || {};
   avatarLoadFailed.value = false;
-  initializeShopData().catch(() => {});
+  loadDashboardData().catch(() => {});
 };
 
 const onAvatarError = () => {
@@ -220,20 +265,52 @@ onMounted(() => {
   loadStoredTheme();
   window.addEventListener("storage", refreshSessionUser);
   window.addEventListener("user-updated", refreshSessionUser);
-  document.addEventListener("mousedown", handleDocumentClick);
+  document.addEventListener("click", onDocumentClick);
+  document.addEventListener("keydown", onDocumentKeydown);
+
+  // Load all dashboard data in a single unified call (shop → vehicles → bookings → payments)
+  loadDashboardData().catch(() => {});
+
+  // Load notifications on mount, then poll silently every 15s for updates
+  loadNotifications().catch(() => {});
+  notificationPollTimer = setInterval(() => {
+    loadNotifications(null, {}, { silent: true }).catch(() => {});
+  }, 15000);
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener("storage", refreshSessionUser);
   window.removeEventListener("user-updated", refreshSessionUser);
-  clearUserMenuTimer();
-  document.removeEventListener("mousedown", handleDocumentClick);
+  document.removeEventListener("click", onDocumentClick);
+  document.removeEventListener("keydown", onDocumentKeydown);
+
+  if (notificationPollTimer) {
+    clearInterval(notificationPollTimer);
+    notificationPollTimer = null;
+  }
 });
-const categories = ["Car", "Moto", "Bike"];
+// Stored vehicle types — must match what the customer catalogue filters on (car / motorbike / bicycle)
+const categories = ["Car", "Motorbike", "Bicycle"];
 const statuses = ["Available", "Rented", "Maintenance"];
+const categoryLabelKeys = { Car: "car", Motorbike: "vehicleTypeMotorbike", Bicycle: "vehicleTypeBicycle" };
+const statusLabelKeys = { Available: "available", Rented: "rented", Maintenance: "maintenance" };
+// Map legacy/free-text types ("Moto", "Bike", "scooter"…) onto the canonical values
+const normalizeVehicleType = (raw) => {
+  const text = String(raw || "").trim().toLowerCase();
+  if (!text) return "";
+  if (text.includes("car") || text.includes("suv")) return "Car";
+  if (text.includes("bicy") || text === "bike") return "Bicycle";
+  if (["moto", "motor", "scooter"].some((k) => text.includes(k))) return "Motorbike";
+  return String(raw).trim();
+};
+const categoryLabel = (value) => {
+  const normalized = normalizeVehicleType(value);
+  return categoryLabelKeys[normalized] ? t(categoryLabelKeys[normalized]) : value || "—";
+};
+const statusLabel = (value) => (statusLabelKeys[value] ? t(statusLabelKeys[value]) : value || "—");
 const search = ref("");
-const categoryFilter = ref("All Categories");
-const statusFilter = ref("All Status");
+const categoryFilter = ref("all");
+const statusFilter = ref("all");
 const modal = ref(false);
 const editId = ref(null);
 const showLogoutModal = ref(false);
@@ -314,11 +391,15 @@ const shopForm = reactive({
   city_id: null,
   description: "",
   address: "",
+  phone: "",
   location: "",
   latitude: "",
   longitude: "",
+  map_url: "",
   img_url: "",
 });
+// Map URL the modal was opened with — if it changes we let the backend recompute lat/lng
+const originalMapUrl = ref("");
 const cities = ref([]);
 const isLoadingShop = ref(false);
 
@@ -328,39 +409,39 @@ const shopImagePreview = ref("");
 const shopImageInputRef = ref(null);
 const isShopImageDragOver = ref(false);
 
-// Handle image upload
-const onShopImageChange = (event) => {
-  const file = event.target.files?.[0];
-  if (file) {
-    if (!file.type.startsWith("image/")) {
-      showToast("Please select a valid image file", "error");
-      return;
-    }
-    shopImageFile.value = file;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      shopForm.img_url = e.target?.result || "";
-      shopImagePreview.value = e.target?.result || "";
-    };
-    reader.readAsDataURL(file);
+// Handle image upload (shop cover + vehicle photo share the same 5 MB limit)
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const validateImageFile = (file) => {
+  if (!file) return false;
+  if (!String(file.type || "").startsWith("image/")) {
+    showToast(t("selectValidImageFile"), "error");
+    return false;
   }
+  if (file.size > MAX_IMAGE_BYTES) {
+    showToast(t("imageTooLarge5mb"), "error");
+    return false;
+  }
+  return true;
+};
+
+const setShopImageFile = (file) => {
+  if (!validateImageFile(file)) return;
+  shopImageFile.value = file;
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    shopForm.img_url = e.target?.result || "";
+    shopImagePreview.value = e.target?.result || "";
+  };
+  reader.readAsDataURL(file);
+};
+
+const onShopImageChange = (event) => {
+  setShopImageFile(event.target.files?.[0]);
 };
 
 const onShopImageDrop = (event) => {
-  const file = event.dataTransfer?.files?.[0];
-  if (file && file.type.startsWith("image/")) {
-    if (!file.type.startsWith("image/")) {
-      showToast("Please select a valid image file", "error");
-      return;
-    }
-    shopImageFile.value = file;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      shopForm.img_url = e.target?.result || "";
-      shopImagePreview.value = e.target?.result || "";
-    };
-    reader.readAsDataURL(file);
-  }
+  isShopImageDragOver.value = false;
+  setShopImageFile(event.dataTransfer?.files?.[0]);
 };
 
 const triggerShopImagePicker = () => {
@@ -403,42 +484,67 @@ const setCachedShop = (ownerId, shopData) => {
 const fetchShop = async () => {
   try {
     const ownerId = Number(sessionUser.value?.id || 0);
-    const response = await api.get("/shops");
-    const shops = response.data.data || response.data || [];
-    const myShops = ownerId
-      ? shops.filter((entry) => Number(entry.owner_id) === ownerId)
-      : shops;
-
-    myShops.sort((a, b) => {
-      const aTime = a.created_at ? new Date(a.created_at).getTime() : 0;
-      const bTime = b.created_at ? new Date(b.created_at).getTime() : 0;
-      if (bTime !== aTime) return bTime - aTime;
-      return Number(b.id || 0) - Number(a.id || 0);
-    });
-
-    const cached = getCachedShop(ownerId);
-    const cachedShop =
-      cached && myShops.find((entry) => Number(entry.id) === Number(cached.id));
-    const selectedShop = cachedShop || myShops[0] || null;
-
-    shop.value = selectedShop;
-    if (ownerId) {
-      setCachedShop(ownerId, selectedShop);
+    if (!ownerId) {
+      shop.value = null;
+      return;
     }
+
+    const response = await shopApi.getMyShop();
+    const data = response.data;
+    if (!data || (response.status && response.status === 204)) {
+      shop.value = null;
+      setCachedShop(ownerId, null);
+      return;
+    }
+
+    shop.value = data;
+    setCachedShop(ownerId, data);
   } catch (error) {
-    console.error("Error fetching shop:", error);
-    shop.value = null;
+    if (error.response?.status === 401) {
+      logoutUser();
+      router.push('/login');
+      return;
+    }
+    // Keep showing the owner's shop (from memory or cache) instead of the
+    // "create your shop" onboarding, and let the caller surface the error.
+    const cached = shop.value?.id ? shop.value : getCachedShop(Number(sessionUser.value?.id || 0));
+    shop.value = cached || null;
+    throw error;
   }
 };
+
+// Hardcoded 25 Cambodia provinces as fallback when API has no data
+const CAMBODIA_PROVINCES = [
+  'Banteay Meanchey', 'Battambang', 'Kampong Cham', 'Kampong Chhnang',
+  'Kampong Speu', 'Kampong Thom', 'Kampot', 'Kandal', 'Kep',
+  'Koh Kong', 'Kratié', 'Mondulkiri', 'Oddar Meanchey', 'Pailin',
+  'Phnom Penh', 'Preah Vihear', 'Prey Veng', 'Pursat', 'Ratanakiri',
+  'Siem Reap', 'Preah Sihanouk', 'Stung Treng', 'Svay Rieng', 'Takéo',
+  'Tboung Khmum',
+];
 
 // Fetch cities
 const fetchCities = async () => {
   try {
     const response = await api.get("/cities");
-    cities.value = response.data.data || response.data || [];
+    const apiData = response.data.data || response.data || [];
+    if (Array.isArray(apiData) && apiData.length > 0) {
+      // API returned real data — use it
+      cities.value = apiData;
+    } else {
+      // API returned empty — fallback to hardcoded province list
+      cities.value = CAMBODIA_PROVINCES.map((name, idx) => ({
+        id: idx + 1,
+        name,
+      }));
+    }
   } catch (error) {
-    console.error("Error fetching cities:", error);
-    cities.value = [];
+    console.error("Error fetching cities, using fallback:", error);
+    // Network error — use hardcoded list
+    cities.value = CAMBODIA_PROVINCES.map((name, idx) => ({
+      id: idx + 1,
+      name,
+    }));
   }
 };
 
@@ -448,9 +554,12 @@ const openShopModal = () => {
   shopForm.city_id = shop.value?.city_id || null;
   shopForm.description = shop.value?.description || "";
   shopForm.address = shop.value?.address || "";
+  shopForm.phone = shop.value?.phone || "";
   shopForm.location = shop.value?.location || "";
   shopForm.latitude = shop.value?.latitude || "";
   shopForm.longitude = shop.value?.longitude || "";
+  shopForm.map_url = shop.value?.map_url || "";
+  originalMapUrl.value = shopForm.map_url;
   shopForm.img_url = shop.value?.img_url || "";
   // Reset image fields
   shopImageFile.value = null;
@@ -460,85 +569,75 @@ const openShopModal = () => {
 
 // Save shop
 const saveShop = async () => {
-  if (!shopForm.name) {
-    showToast("Please enter shop name", "error");
+  if (isLoadingShop.value) return;
+  if (!String(shopForm.name || "").trim()) {
+    showToast(t("shopNameRequired"), "error");
+    return;
+  }
+  if (!String(shopForm.address || "").trim()) {
+    showToast(t("shopAddressRequired"), "error");
     return;
   }
 
   isLoadingShop.value = true;
   try {
     const ownerId = Number(sessionUser.value?.id || getUserId());
-    let savedShop = null;
+    const isUpdate = Boolean(shop.value?.id);
+    // When the map link changed, don't send the old coordinates: the backend
+    // recomputes latitude/longitude from the new link (or the address).
+    const mapUrlChanged = (shopForm.map_url || "") !== (originalMapUrl.value || "");
+    const sendCoords = !mapUrlChanged && shopForm.latitude && shopForm.longitude;
 
-    // If an image file has been selected, use FormData to send multipart request
-    if (shopImageFile.value) {
-      const formData = new FormData();
-      formData.append("owner_id", ownerId);
-      formData.append("name", shopForm.name);
-      if (shopForm.city_id) {
-        formData.append("city_id", shopForm.city_id);
-      }
-      formData.append("description", shopForm.description);
-      formData.append("address", shopForm.address);
-      if (shopForm.location) formData.append("location", shopForm.location);
-      if (shopForm.latitude) formData.append("latitude", shopForm.latitude);
-      if (shopForm.longitude) formData.append("longitude", shopForm.longitude);
-      formData.append("status", "active");
-      // the backend expects the field name img_url
-      formData.append("img_url", shopImageFile.value);
-
-      if (shop.value?.id) {
-        // Update existing shop
-        const response = await api.post(`/shops/${shop.value.id}?_method=PUT`, formData, {
-          headers: { "Content-Type": "multipart/form-data" },
-        });
-        savedShop = response.data;
-        showToast("Shop updated successfully!", "success");
-      } else {
-        // Create new shop
-        const response = await api.post("/shops", formData, {
-          headers: { "Content-Type": "multipart/form-data" },
-        });
-        savedShop = response.data;
-        shop.value = response.data;
-        showToast("Shop created successfully!", "success");
-      }
-    } else {
-      // No image file - send as regular JSON payload
-      const payload = {
-        owner_id: ownerId,
-        name: shopForm.name,
-        city_id: shopForm.city_id || null,
-        description: shopForm.description,
-        address: shopForm.address,
-        location: shopForm.location || null,
-        latitude: shopForm.latitude || null,
-        longitude: shopForm.longitude || null,
-        status: "active",
-        img_url: shopForm.img_url || null,
-      };
-
-      if (shop.value?.id) {
-        // Update existing shop
-        const response = await api.put(`/shops/${shop.value.id}`, payload);
-        savedShop = response.data;
-        showToast("Shop updated successfully!", "success");
-      } else {
-        // Create new shop
-        const response = await api.post("/shops", payload);
-        savedShop = response.data;
-        shop.value = response.data;
-        showToast("Shop created successfully!", "success");
-      }
+    // Owners never send `status` — it is managed by the platform.
+    const fields = {
+      owner_id: ownerId,
+      name: String(shopForm.name).trim(),
+      city_id: shopForm.city_id || null,
+      description: shopForm.description || "",
+      address: String(shopForm.address).trim(),
+      phone: shopForm.phone || null,
+      location: shopForm.location || null,
+      map_url: shopForm.map_url || null,
+    };
+    if (sendCoords) {
+      fields.latitude = shopForm.latitude;
+      fields.longitude = shopForm.longitude;
     }
 
+    let response;
+    if (shopImageFile.value) {
+      const formData = new FormData();
+      Object.entries(fields).forEach(([key, value]) => {
+        if (value !== null && value !== undefined) formData.append(key, value);
+      });
+      // the backend expects the field name img_url
+      formData.append("img_url", shopImageFile.value);
+      const headers = { "Content-Type": "multipart/form-data" };
+      response = isUpdate
+        ? await api.post(`/shops/${shop.value.id}?_method=PUT`, formData, { headers })
+        : await api.post("/shops", formData, { headers });
+    } else {
+      const payload = { ...fields };
+      // Only keep an existing (non data:) image reference
+      if (shopForm.img_url && !String(shopForm.img_url).startsWith("data:")) {
+        payload.img_url = shopForm.img_url;
+      }
+      response = isUpdate
+        ? await api.put(`/shops/${shop.value.id}`, payload)
+        : await api.post("/shops", payload);
+    }
+
+    const savedShop = response?.data || null;
+    if (savedShop?.id) shop.value = savedShop;
+    showToast(isUpdate ? t("shopUpdatedSuccess") : t("shopCreatedSuccess"), "success");
+
     shopModal.value = false;
-    // Reset image related refs
     shopImageFile.value = null;
     shopImagePreview.value = "";
-    await fetchShop();
-    await loadOwnerShopName();
     form.shop = savedShop?.name || shop.value?.name || currentShopName.value;
+
+    // Full dashboard reload — fetches shop, vehicles, bookings, payments
+    await loadDashboardData(true);
   } catch (error) {
     console.error("Error saving shop:", error);
     const validationErrors = error.response?.data?.errors;
@@ -547,14 +646,19 @@ const saveShop = async () => {
       : null;
     const errorMessage = Array.isArray(firstValidationError)
       ? firstValidationError[0]
-      : firstValidationError || error.response?.data?.message || "Failed to save shop. Please try again.";
+      : firstValidationError || error.response?.data?.message || t("shopSaveFailed");
     showToast(errorMessage, "error");
+    // "You already have a shop." — re-sync so the onboarding disappears
+    if (error.response?.status === 422 && !shop.value?.id) {
+      loadDashboardData(true).catch(() => {});
+    }
   } finally {
     isLoadingShop.value = false;
   }
 };
 
 // Load cities on mount
+// Cities are fetched once on script setup (no dependency on shop)
 fetchCities();
 
 // Fetch shop owner bookings for dashboard stats
@@ -618,21 +722,6 @@ const shopPayments = computed(() =>
   payments.value.filter((payment) => shopMatchesEntry(payment)),
 );
 
-const fetchShopBookings = async () => {
-  isLoadingDashboard.value = true;
-  dashboardError.value = null;
-  try {
-    const response = await api.get("/shop-bookings");
-    bookings.value = response.data || [];
-    console.log("Dashboard bookings loaded:", bookings.value.length);
-  } catch (error) {
-    console.error("Error fetching shop bookings:", error);
-    dashboardError.value = "Failed to load bookings. Please refresh.";
-    bookings.value = [];
-  } finally {
-    isLoadingDashboard.value = false;
-  }
-};
 
 const fetchFeedback = async () => {
   try {
@@ -665,89 +754,149 @@ const fetchShopRating = async () => {
   }
 };
 
-const fetchShopPayments = async () => {
+// ─── Unified data loader (called once from onMounted) ───────
+const isLoadingVehicles = ref(false);
+const loadDashboardData = async (skipLoading = false) => {
+  if (!skipLoading) isLoadingDashboard.value = true;
+  dashboardError.value = null;
   try {
-    const response = await api.get("/shop-payments");
-    const data = response.data || [];
-    payments.value = Array.isArray(data) ? data : data.data || [];
-    console.log("Dashboard payments loaded:", payments.value.length);
-  } catch (error) {
-    console.error("Error fetching shop payments:", error);
-    payments.value = [];
-  }
-};
+    // Step 1: Resolve shop first — everything depends on it
+    try {
+      await initializeShopData();
+    } catch (error) {
+      // Shop request failed (network/server). Keep any cached shop and show an error with Retry.
+      console.error("Error fetching shop:", error);
+      dashboardError.value = t("dashboardLoadFailed");
+    }
 
-fetchShopBookings();
-fetchShopPayments();
-
-// Fetch vehicles from database
-const fetchVehicles = async () => {
-  try {
-    // First get the shop to filter vehicles by shop_id
-    await fetchShop();
-    const shopId = shop.value?.id;
-    
-    // If no shop exists, don't fetch vehicles
-    if (!shopId) {
+    const hasShop = Boolean(shop.value?.id);
+    if (!hasShop) {
       vehicles.value = [];
-      return;
+      bookings.value = [];
+      payments.value = [];
+    }
+
+    // Step 2: Fetch this shop's vehicles (requires shop)
+    if (hasShop) {
+      isLoadingVehicles.value = true;
+      try {
+      const shopId = Number(shop.value.id);
+      const response = await vehicleApi.getAll({ shop_id: shopId, per_page: 500 });
+      const rawVehicles = response.data?.data || response.data || [];
+      const allVehicles = Array.isArray(rawVehicles) ? rawVehicles : [];
+      vehicles.value = allVehicles
+        .filter((v) => Number(v.shop_id) === shopId)
+        .map((v) => {
+          const normalizedStatus = typeof v.status === "string" ? v.status.trim() : v.status;
+          const createdAtValue = v.created_at || v.create_at || v.createdAt || "";
+          return {
+            ...v,
+            name: v.name,
+            type: v.type,
+            category: v.type || v.category,
+            brand: v.brand,
+            model: v.model,
+            plate: v.plate_number,
+            plate_number: v.plate_number,
+            price: v.price_per_day,
+            price_per_day: v.price_per_day,
+            status: normalizedStatus || "Available",
+            description: v.description,
+            fuel: v.fuel_type,
+            fuel_type: v.fuel_type,
+            transmission: v.transmission,
+            totalVehiclesInput: v.total_vehicles ?? 1,
+            riderDetails: v.rider_details ?? "",
+            insuranceFee: v.insurance_fee ?? "",
+            taxesFee: v.taxes_fee ?? "",
+            createdAt: createdAtValue,
+            updatedAt: v.updated_at,
+            image: normalizeVehicleImageUrl(v.image_url_full) || normalizeVehicleImageUrl(v.image_url || ""),
+            image_url:
+              normalizeVehicleImageUrl(v.image_url_full) || normalizeVehicleImageUrl(v.image_url || ""),
+          };
+        });
+      } catch (error) {
+        console.error("Error fetching vehicles:", error);
+        dashboardError.value = t("dashboardLoadFailed");
+      } finally {
+        isLoadingVehicles.value = false;
+      }
     }
     
-    const response = await vehicleApi.getAll();
-    const allVehicles = response.data.data || response.data || [];
+    // Step 3: Fetch bookings (requires shop)
+    if (hasShop) {
+      try {
+        const response = await api.get("/shop-bookings");
+        bookings.value = response.data || [];
+      } catch (error) {
+        console.error("Error fetching shop bookings:", error);
+        bookings.value = [];
+      }
+    }
     
-    vehicles.value = allVehicles
-      .filter((v) => Number(v.shop_id) === Number(shopId))
-      .map((v) => {
-        const normalizedStatus =
-          typeof v.status === "string" ? v.status.trim() : v.status;
-        const createdAtValue = v.created_at || v.create_at || v.createdAt || "";
-        return {
-          ...v,
-          name: v.name,
-          type: v.type,
-          category: v.type || v.category,
-          brand: v.brand,
-          model: v.model,
-          plate: v.plate_number,
-          plate_number: v.plate_number,
-          price: v.price_per_day,
-          price_per_day: v.price_per_day,
-          status: normalizedStatus || "Available",
-          description: v.description,
-          fuel: v.fuel_type,
-          fuel_type: v.fuel_type,
-          transmission: v.transmission,
-          totalVehiclesInput: v.total_vehicles ?? 1,
-          riderDetails: v.rider_details ?? "",
-          insuranceFee: v.insurance_fee ?? "",
-          taxesFee: v.taxes_fee ?? "",
-          createdAt: createdAtValue,
-          updatedAt: v.updated_at,
-          image: v.image_url_full || normalizeVehicleImageUrl(v.image_url || ""),
-          image_url:
-            v.image_url_full || normalizeVehicleImageUrl(v.image_url || ""),
-        };
-      });
+    // Step 4: Fetch payments (requires shop)
+    if (hasShop) {
+      try {
+        const response = await api.get("/shop-payments");
+        const data = response.data || [];
+        payments.value = Array.isArray(data) ? data : data.data || [];
+      } catch (error) {
+        console.error("Error fetching shop payments:", error);
+        payments.value = [];
+      }
+    }
   } catch (error) {
-    console.error("Error fetching vehicles:", error);
-    vehicles.value = [];
+    console.error("Dashboard load error:", error);
+    dashboardError.value = t("dashboardLoadFailed");
+  } finally {
+    isLoadingDashboard.value = false;
   }
 };
 
-// Load vehicles on mount
-fetchVehicles();
+// Recent activity built from real shop data (bookings, status changes, reviews, payments).
+const formatTimeAgo = (value) => {
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) return "";
+  const lang = String(locale.value || "en").startsWith("kh") ? "km" : locale.value;
+  const rtf = new Intl.RelativeTimeFormat(lang, { numeric: "auto" });
+  const seconds = Math.round((date.getTime() - Date.now()) / 1000);
+  const units = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]];
+  for (const [unit, size] of units) {
+    if (Math.abs(seconds) >= size) return rtf.format(Math.round(seconds / size), unit);
+  }
+  return rtf.format(0, "minute");
+};
 
-const histories = ref([
-  { id: 1, action: "New booking received for Toyota Camry", time: "2 min ago" },
-  { id: 2, action: "Payment of $45 received from Sokha", time: "15 min ago" },
-  {
-    id: 3,
-    action: "Vehicle Honda Wave marked as Available",
-    time: "1 hour ago",
-  },
-  { id: 4, action: "New review: 5 stars from Dara", time: "3 hours ago" },
-]);
+const histories = computed(() => {
+  const events = [];
+  for (const booking of bookings.value || []) {
+    const vehicle = booking.vehicle_name || booking.vehicle?.name || "";
+    const customer = booking.customer_name || "";
+    if (booking.created_at) {
+      events.push({ key: `b-${booking.id}`, at: booking.created_at, action: t("activityNewBooking", { vehicle, customer }) });
+    }
+    for (const log of booking.status_logs || []) {
+      events.push({ key: `s-${log.id}`, at: log.changed_at, action: t("activityBookingStatus", { code: booking.booking_code || `#${booking.id}`, status: log.status }) });
+    }
+    if (booking.rating?.created_at) {
+      events.push({ key: `r-${booking.id}`, at: booking.rating.created_at, action: t("activityNewReview", { stars: booking.rating.rating, customer }) });
+    }
+  }
+  for (const payment of shopPayments.value || []) {
+    if (String(payment.payment_status || "").toLowerCase() !== "paid") continue;
+    events.push({
+      key: `p-${payment.id}`,
+      at: payment.paid_at || payment.created_at,
+      action: t("activityPaymentReceived", { amount: `\$${Number(payment.amount || 0).toFixed(2)}`, customer: payment.booking?.user?.name || "" }),
+    });
+  }
+  return events
+    .filter((event) => event.at && !Number.isNaN(new Date(event.at).getTime()))
+    .sort((x, y) => new Date(y.at) - new Date(x.at))
+    .slice(0, 6)
+    .map((event) => ({ id: event.key, action: event.action, time: formatTimeAgo(event.at) }));
+});
 
 const form = reactive({
   name: "",
@@ -803,24 +952,15 @@ const loadOwnerShopName = async () => {
     }
 
     const ownerId = getUserId();
-    const response = await shopApi.getAll();
-    const shops = response.data?.data || response.data || [];
-    const myShops = shops.filter((s) => Number(s.owner_id) === Number(ownerId));
-
-    if (!myShops.length) {
+    const response = await shopApi.getMyShop();
+    const data = response.data;
+    if (!data || (response.status && response.status === 204)) {
       currentShopName.value = "No Shop Found";
       form.shop = currentShopName.value;
       return;
     }
 
-    myShops.sort((a, b) => {
-      const aTime = a.created_at ? new Date(a.created_at).getTime() : 0;
-      const bTime = b.created_at ? new Date(b.created_at).getTime() : 0;
-      if (bTime !== aTime) return bTime - aTime;
-      return Number(b.id || 0) - Number(a.id || 0);
-    });
-
-    currentShopName.value = myShops[0]?.name || "No Shop Name";
+    currentShopName.value = data.name || "No Shop Name";
     form.shop = currentShopName.value;
   } catch (error) {
     console.error("Error loading owner shop name:", error);
@@ -832,32 +972,31 @@ const loadOwnerShopName = async () => {
 const resolveOwnerShop = async () => {
   if (shop.value?.id) return shop.value;
 
-  const ownerId = getUserId();
-  const response = await shopApi.getAll();
-  const shops = response.data?.data || response.data || [];
-  const myShops = shops.filter((s) => Number(s.owner_id) === Number(ownerId));
+  try {
+    const response = await shopApi.getMyShop();
+    const data = response.data;
+    if (!data || (response.status && response.status === 204)) return null;
 
-  if (!myShops.length) return null;
-
-  myShops.sort((a, b) => {
-    const aTime = a.created_at ? new Date(a.created_at).getTime() : 0;
-    const bTime = b.created_at ? new Date(b.created_at).getTime() : 0;
-    if (bTime !== aTime) return bTime - aTime;
-    return Number(b.id || 0) - Number(a.id || 0);
-  });
-
-  shop.value = myShops[0];
-  currentShopName.value = shop.value?.name || "No Shop Name";
-  form.shop = currentShopName.value;
-  return shop.value;
+    shop.value = data;
+    currentShopName.value = shop.value?.name || "No Shop Name";
+    form.shop = currentShopName.value;
+    return shop.value;
+  } catch (error) {
+    console.error("Error resolving owner shop:", error);
+    return null;
+  }
 };
 
 initializeShopData = async () => {
-  await fetchShop();
-  await loadOwnerShopName();
+  try {
+    await fetchShop();
+  } finally {
+    if (shop.value?.name) {
+      currentShopName.value = shop.value.name;
+      form.shop = currentShopName.value;
+    }
+  }
 };
-
-initializeShopData().catch(() => {});
 
 watch(
   shop,
@@ -908,11 +1047,11 @@ const formatDate = (dateStr) => {
 // Status icons
 const getStatusIcon = (status) => {
   if (status === "Available") {
-    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#10b981" stroke-width="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>';
+    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#16a34a" stroke-width="2.5"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>';
   } else if (status === "Rented") {
-    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#ef4444" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
+    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#dc2626" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>';
   } else if (status === "Maintenance") {
-    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#f59e0b" stroke-width="2.5"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>';
+    return '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#d97706" stroke-width="2.5"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>';
   }
   return "";
 };
@@ -925,8 +1064,12 @@ const getStatusClass = (status) => {
   return "";
 };
 
+// Neutral local placeholder for vehicles without a photo (no third-party stock image)
 const sampleThumb =
-  "https://images.unsplash.com/photo-1549924231-f129b911e442?auto=format&fit=crop&w=900&q=80";
+  "data:image/svg+xml;utf8," +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 70"><rect width="100" height="70" fill="#f1f5f9"/><g fill="none" stroke="#94a3b8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M28 44h44l-4-12a4 4 0 0 0-4-3H36a4 4 0 0 0-4 3z"/><circle cx="36" cy="46" r="5"/><circle cx="64" cy="46" r="5"/></g></svg>',
+  );
 
 const today = computed(() => khTime().split(" ")[0]);
 const filteredVehicles = computed(() => {
@@ -941,11 +1084,10 @@ const filteredVehicles = computed(() => {
       (v.plate && v.plate.toLowerCase().includes(s)) ||
       (v.type && v.type.toLowerCase().includes(s));
     const cOk =
-      categoryFilter.value === "All Categories" ||
-      v.category === categoryFilter.value ||
-      v.type === categoryFilter.value;
+      categoryFilter.value === "all" ||
+      normalizeVehicleType(v.type || v.category) === categoryFilter.value;
     const stOk =
-      statusFilter.value === "All Status" || v.status === statusFilter.value;
+      statusFilter.value === "all" || v.status === statusFilter.value;
     return sOk && cOk && stOk;
   });
 });
@@ -965,6 +1107,40 @@ const todayBookings = computed(
     }).length,
 );
 const totalVehicles = computed(() => vehicles.value.length);
+// Bookings still waiting for the owner to confirm or decline.
+const pendingBookingsCount = computed(
+  () => bookings.value.filter((b) => String(b?.status || "").trim().toLowerCase() === "pending").length
+);
+
+// Getting-started guide: open Settings and bring the payment QR card into view.
+const goToPaymentQr = () => {
+  active.value = "settings";
+  let tries = 0;
+  const focusQrCard = () => {
+    const card = document.querySelector(".settings-view .qr-body")?.closest(".settings-card");
+    if (card) {
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+      return;
+    }
+    tries += 1;
+    // Settings loads the shop asynchronously; retry briefly until the card renders.
+    if (tries < 15) setTimeout(focusQrCard, 150);
+  };
+  setTimeout(focusQrCard, 0);
+};
+
+// One plain-language line under each section title.
+const sectionDescriptions = computed(() => ({
+  dashboard: t("ownerGuide.pageDesc.dashboard"),
+  "my-shop": t("ownerGuide.pageDesc.myShop"),
+  vehicles: t("ownerGuide.pageDesc.vehicles"),
+  bookings: t("ownerGuide.pageDesc.bookings"),
+  payments: t("ownerGuide.pageDesc.payments"),
+  reviews: t("ownerGuide.pageDesc.reviews"),
+  coupons: t("ownerGuide.pageDesc.coupons"),
+  notifications: t("ownerGuide.pageDesc.notifications"),
+  settings: t("ownerGuide.pageDesc.settings"),
+}));
 const availableVehicles = computed(
   () => vehicles.value.filter((v) => v.status === "Available").length,
 );
@@ -1005,7 +1181,7 @@ const newCustomers = computed(
 const averageRating = computed(() => {
   // Only show rating if shop has ratings
   if (!shopRating.value.total_ratings || shopRating.value.total_ratings === 0) {
-    return "- ";
+    return "—";
   }
   return String(shopRating.value.average_rating || "0");
 });
@@ -1024,11 +1200,12 @@ const openCreate = async () => {
   }
   if (!ownerShop?.id) {
     openShopModal();
-    showToast("Create your shop first, then add vehicles.", "error");
+    showToast(t("createShopFirstToAddVehicles"), "error");
     return;
   }
 
   editId.value = null;
+  originalVehicleImage.value = "";
   Object.assign(form, {
     name: "",
     type: categories[0] || "",
@@ -1053,9 +1230,10 @@ const openCreate = async () => {
 
 const openEdit = (v) => {
   editId.value = v.id;
+  originalVehicleImage.value = v.image || "";
   Object.assign(form, {
     name: v.name || "",
-    type: v.type || v.category || categories[0] || "",
+    type: normalizeVehicleType(v.type || v.category) || categories[0] || "",
     brand: v.brand || "",
     plate: v.plate || "",
     price: v.price || "",
@@ -1075,7 +1253,13 @@ const openEdit = (v) => {
   modal.value = true;
 };
 
+const isSavingVehicle = ref(false);
+const originalVehicleImage = ref("");
+// Fuel, transmission and rider options don't apply to bicycles
+const isBicycleForm = computed(() => normalizeVehicleType(form.type) === "Bicycle");
+
 const saveVehicle = async () => {
+  if (isSavingVehicle.value) return;
   const nameValue = String(form.name || "").trim();
   const typeValue = String(
     form.type || form.category || categories[0] || "",
@@ -1087,10 +1271,7 @@ const saveVehicle = async () => {
     form.price === null ||
     form.price === undefined
   ) {
-    showToast(
-      "Please fill in all required fields: Name, Category, and Price",
-      "error",
-    );
+    showToast(t("vehicleRequiredFields"), "error");
     return;
   }
 
@@ -1104,7 +1285,7 @@ const saveVehicle = async () => {
 
   if (!shopId) {
     openShopModal();
-    showToast("Create your shop first, then add vehicles.", "error");
+    showToast(t("createShopFirstToAddVehicles"), "error");
     return;
   }
 
@@ -1127,10 +1308,17 @@ const saveVehicle = async () => {
     rider_details: form.riderDetails,
     insurance_fee: normalizeOptionalNumber(form.insuranceFee),
     taxes_fee: normalizeOptionalNumber(form.taxesFee),
-    photos: form.image ? [form.image] : [],
-    previewUrl: form.image,
   };
+  // Only upload a photo when a new one was picked (data: URL); never re-send the stored URL
+  const hasNewPhoto = typeof form.image === "string" && form.image.startsWith("data:image/");
+  if (hasNewPhoto) {
+    payload.photos = [form.image];
+    payload.previewUrl = form.image;
+  } else if (!editId.value) {
+    payload.photos = [];
+  }
 
+  isSavingVehicle.value = true;
   try {
     if (editId.value) {
       // Update existing vehicle
@@ -1156,14 +1344,14 @@ const saveVehicle = async () => {
           insuranceFee: updatedData.insurance_fee ?? "",
           taxesFee: updatedData.taxes_fee ?? "",
           image:
-            updatedData.image_url_full ||
+            normalizeVehicleImageUrl(updatedData.image_url_full) ||
             normalizeVehicleImageUrl(updatedData.image_url || "") ||
             form.image,
           updatedAt: khTime(),
         };
       }
       modal.value = false;
-      showToast("Vehicle updated successfully!", "success");
+      showToast(t("vehicleUpdatedSuccess"), "success");
     } else {
       // Create new vehicle - wait for API response
       const response = await vehicleApi.create(payload);
@@ -1188,7 +1376,7 @@ const saveVehicle = async () => {
         insuranceFee: newData.insurance_fee ?? "",
         taxesFee: newData.taxes_fee ?? "",
         image:
-          newData.image_url_full ||
+          normalizeVehicleImageUrl(newData.image_url_full) ||
           normalizeVehicleImageUrl(newData.image_url || "") ||
           form.image,
         createdAt: khTime(),
@@ -1196,14 +1384,12 @@ const saveVehicle = async () => {
       });
 
       modal.value = false;
-      showToast("Vehicle created successfully!", "success");
+      showToast(t("vehicleCreatedSuccess"), "success");
     }
   } catch (error) {
     console.error("Error saving vehicle:", error);
-    console.error("Error response:", error.response);
-    console.error("Error response data:", error.response?.data);
 
-    let errorMessage = "Failed to save vehicle. Please try again.";
+    let errorMessage = t("vehicleSaveFailed");
 
     if (error.response) {
       // Server responded with error
@@ -1237,6 +1423,8 @@ const saveVehicle = async () => {
     }
 
     showToast(errorMessage, "error");
+  } finally {
+    isSavingVehicle.value = false;
   }
 };
 
@@ -1245,33 +1433,33 @@ const removeVehicle = async () => {
   try {
     await vehicleApi.delete(deleteId.value);
     vehicles.value = vehicles.value.filter((v) => v.id !== deleteId.value);
-    showToast("Vehicle deleted successfully!", "success");
+    showToast(t("vehicleDeletedSuccess"), "success");
   } catch (error) {
     console.error("Error deleting vehicle:", error);
-    showToast("Failed to delete vehicle. Please try again.", "error");
+    showToast(error.response?.data?.message || t("vehicleDeleteFailed"), "error");
   } finally {
     cancelDelete();
   }
 };
+const readVehiclePhoto = (file) => {
+  if (!validateImageFile(file)) return;
+  const reader = new FileReader();
+  reader.onload = (event) => {
+    form.image = event.target?.result || "";
+  };
+  reader.readAsDataURL(file);
+};
 const onPhotos = (e) => {
-  const file = e.target.files?.[0];
-  if (file) {
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      form.image = event.target?.result || "";
-    };
-    reader.readAsDataURL(file);
-  }
+  readVehiclePhoto(e.target.files?.[0]);
+  if (e.target) e.target.value = "";
 };
 const onPhotoDrop = (e) => {
-  const file = e.dataTransfer?.files?.[0];
-  if (file && file.type.startsWith("image/")) {
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      form.image = event.target?.result || "";
-    };
-    reader.readAsDataURL(file);
-  }
+  readVehiclePhoto(e.dataTransfer?.files?.[0]);
+};
+
+// Child sections (bookings, my shop, settings…) tell the layout data changed
+const onChildChanged = () => {
+  loadDashboardData(true).catch(() => {});
 };
 
 const iconSvg = (name) => {
@@ -1356,7 +1544,8 @@ const iconSvg = (name) => {
       <button
         class="sidebar-toggle"
         @click="isSidebarCollapsed = !isSidebarCollapsed"
-        :title="isSidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'"
+        :title="isSidebarCollapsed ? t('expandSidebar') : t('collapseSidebar')"
+        :aria-label="isSidebarCollapsed ? t('expandSidebar') : t('collapseSidebar')"
       >
         <span class="toggle-icon" :class="{ rotate: isSidebarCollapsed }">
           <svg
@@ -1384,11 +1573,9 @@ const iconSvg = (name) => {
           <span class="menu-label">{{ item.label }}</span>
         </button>
       </div>
-
-
       <button class="menu-item logout-item" @click="showLogoutModal = true">
         <span class="menu-icon logout-icon" v-html="iconSvg('logout')"></span>
-        <span class="menu-label">Logout</span>
+        <span class="menu-label">{{ $t('logout') }}</span>
       </button>
     </aside>
 
@@ -1401,13 +1588,19 @@ const iconSvg = (name) => {
               iconSvg(sections.find((s) => s.id === active)?.icon || 'grid')
             "
           ></span>
-          <h1>{{ sections.find((s) => s.id === active)?.label }}</h1>
+          <div class="topbar-titles">
+            <h1>{{ sections.find((s) => s.id === active)?.label || t('shopDashboardTitle') }}</h1>
+            <p v-if="sectionDescriptions[active]" class="topbar-desc">{{ sectionDescriptions[active] }}</p>
+          </div>
         </div>
         <div class="topbar-right">
+          <!-- Language Toggle -->
+          <LanguageSwitcher />
           <button
             type="button"
             class="theme-toggle"
-            :title="isDarkMode ? 'Switch to light mode' : 'Switch to dark mode'"
+            :title="isDarkMode ? t('switchToLightMode') : t('switchToDarkMode')"
+            :aria-label="isDarkMode ? t('switchToLightMode') : t('switchToDarkMode')"
             @click="toggleThemeMode"
           >
             <span
@@ -1416,27 +1609,21 @@ const iconSvg = (name) => {
             ></span>
             <span class="theme-toggle-label">{{ themeModeLabel }}</span>
           </button>
-          <div class="notification-wrapper" ref="notificationRoot">
-            <button
-              type="button"
-              class="bell-btn notification-btn"
-              aria-label="Open notifications"
-              @click.stop="toggleNotifications"
-            >
-              <span class="bell-icon" v-html="iconSvg('bell')"></span>
-              <span v-if="badgeLabel" class="notification-count">{{ badgeLabel }}</span>
-            </button>
-            <transition name="notification-fade">
-              <div v-if="showNotifications" class="notification-popup">
-                <NotificationMenu :shop-id="shop?.id" />
-              </div>
-            </transition>
-          </div>
-          <div class="user-box">
+          <button
+            type="button"
+            class="bell-btn notification-btn"
+:aria-label="t('openNotifications')"
+            @click.stop="goToOwnerNotifications"
+          >
+            <span class="bell-icon" v-html="iconSvg('bell')"></span>
+            <span v-if="badgeLabel" class="notification-count">{{ badgeLabel }}</span>
+          </button>
+          <div class="user-box" ref="userBoxRef">
             <div class="user-dropdown" @click="toggleUserMenu">
               <div class="avatar">
                 <img
                   v-if="displayAvatarUrl"
+                  :key="displayAvatarUrl"
                   :src="displayAvatarUrl"
                   alt="User profile"
                   class="avatar-img"
@@ -1465,6 +1652,7 @@ const iconSvg = (name) => {
                   <div class="dropdown-avatar">
                     <img
                       v-if="displayAvatarUrl"
+                      :key="displayAvatarUrl"
                       :src="displayAvatarUrl"
                       alt="User profile"
                       class="avatar-img"
@@ -1491,9 +1679,7 @@ const iconSvg = (name) => {
                     <path
                       d="M19.4 15a1 1 0 0 0 .2 1.1l.1.1a2 2 0 0 1-2.8 2.8l-.1-.1a1 1 0 0 0-1.1-.2 1 1 0 0 0-.6.9V20a2 2 0 0 1-4 0v-.2a1 1 0 0 0-.6-.9 1 1 0 0 0-1.1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1 1 0 0 0 .2-1.1 1 1 0 0 0-.9-.6H4a2 2 0 0 1 0-4h.2a1 1 0 0 0 .9-.6 1 1 0 0 0-.2-1.1l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1 1 0 0 0 1.1.2 1 1 0 0 0 .6-.9V4a2 2 0 0 1 4 0v.2a1 1 0 0 0 .6.9 1 1 0 0 0 1.1-.2l.1-.1a2 2 0 0 1 2.8 2.8l-.1.1a1 1 0 0 0-.2 1.1 1 1 0 0 0 .9.6H20a2 2 0 0 1 0 4h-.2a1 1 0 0 0-.9.6z"
                     />
-                  </svg>
-                  Settings
-                </button>
+                  </svg>{{ $t('shopSettings') }}</button>
                 <button
                   class="dropdown-item"
                   @click="
@@ -1511,87 +1697,44 @@ const iconSvg = (name) => {
                     <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
                     <polyline points="16 17 21 12 16 7" />
                     <line x1="21" y1="12" x2="9" y2="12" />
-                  </svg>
-                  Logout
-                </button>
+                  </svg>{{ $t('logout') }}</button>
               </div>
             </div>
           </div>
         </div>
       </header>
 
-      <section v-if="active === 'dashboard'" class="dashboard-view">
-        <h2>Dashboard</h2>
-        <p class="sub">Welcome back! Here's your business overview.</p>
+      <div v-if="dashboardError && !isLoadingDashboard" class="dashboard-error-banner" role="alert">
+        <span>{{ dashboardError }}</span>
+        <button type="button" class="dashboard-retry-btn" @click="loadDashboardData()">{{ $t('retry') }}</button>
+      </div>
 
-        <div class="stats dashboard-cards">
-          <article class="card">
-            <span>Total Bookings</span>
-            <h3>{{ totalBookings }}</h3>
-            <b class="stat-icon icon-teal" v-html="iconSvg('calendar')"></b>
-          </article>
-          <article class="card">
-            <span>Total Earnings</span>
-            <h3>{{ formatCurrency(totalEarnings) }}</h3>
-            <b class="stat-icon icon-green" v-html="iconSvg('dollar')"></b>
-          </article>
-          <article class="card">
-            <span>Today's Bookings</span>
-            <h3>{{ todayBookings }}</h3>
-            <b class="stat-icon icon-orange" v-html="iconSvg('activity')"></b>
-          </article>
-          <article class="card">
-            <span>Total Vehicles</span>
-            <h3>{{ totalVehicles }}</h3>
-            <b class="stat-icon icon-sky" v-html="iconSvg('car')"></b>
-          </article>
-          <article class="card">
-            <span>Monthly Income</span>
-            <h3>{{ formatCurrency(monthlyIncome) }}</h3>
-            <b class="stat-icon icon-green" v-html="iconSvg('trend')"></b>
-          </article>
-          <article class="card">
-            <span>New Customers</span>
-            <h3>{{ newCustomers }}</h3>
-            <b class="stat-icon icon-teal" v-html="iconSvg('users')"></b>
-          </article>
-          <article class="card" v-if="shopRating.total_ratings > 0">
-            <span>Average Rating</span>
-            <h3>{{ averageRating }}</h3>
-            <b class="stat-icon icon-yellow" v-html="iconSvg('star')"></b>
-          </article>
+      <section v-if="active === 'dashboard'" class="shop-dash-section">
+        <div v-if="isLoadingDashboard" class="shop-loading">
+          <div class="shop-spinner"></div>
+          <p>{{ $t('loadingYourDashboard') }}</p>
         </div>
-
-        <div class="activity-card">
-          <h3>Recent Vehicles</h3>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Vehicle</th>
-                  <th>Category</th>
-                  <th>Plate Number</th>
-                  <th>Stock</th>
-                  <th>Price/Day</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="vehicle in latestVehicles" :key="vehicle.id">
-                  <td>{{ vehicle.name }}</td>
-                  <td>{{ vehicle.category }}</td>
-                  <td>{{ vehicle.plate }}</td>
-                  <td>{{ vehicle.total_vehicles ?? 1 }}</td>
-                  <td>${{ vehicle.price }}</td>
-                  <td>{{ vehicle.status }}</td>
-                </tr>
-                <tr v-if="latestVehicles.length === 0">
-                  <td colspan="6" class="empty">No vehicles yet.</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+        <div v-else-if="dashboardError && !shop?.id" class="shop-loading">
+          <p>{{ $t('dashboardLoadFailedHint') }}</p>
         </div>
+        <ShopDashboard
+          v-else
+          :has-shop="!!shop?.id"
+          :shop="shop"
+          :pending-bookings="pendingBookingsCount"
+          :total-bookings="totalBookings"
+          :total-earnings="totalEarnings"
+          :total-vehicles="totalVehicles"
+          :average-rating="averageRating"
+          :is-loading="isLoadingDashboard"
+          :recent-activity="histories"
+          @create-shop="openShopModal"
+          @edit-shop="openShopModal"
+          @open-qr="goToPaymentQr"
+          @add-vehicle="active = 'vehicles'; openCreate()"
+          @review-pending="bookingsInitialTab = 'pending'; active = 'bookings'"
+          @navigate="(section) => active = section"
+        />
       </section>
 
       <section v-else-if="active === 'coupons'" class="coupons-view">
@@ -1599,7 +1742,7 @@ const iconSvg = (name) => {
       </section>
 
       <section v-else-if="active === 'notifications'" class="notifications-view">
-        <NotificationOwner :shop-id="shop?.id" />
+        <NotificationOwner :shop-id="shop?.id" @navigate="(section) => active = section" />
       </section>
 
       <section v-else-if="active === 'reviews'" class="reviews-view">
@@ -1611,64 +1754,64 @@ const iconSvg = (name) => {
       </section>
 
       <section v-else-if="active === 'bookings'" class="bookings-view">
-        <Bookings />
+        <Bookings :initial-tab="bookingsInitialTab" @changed="onChildChanged" />
       </section>
 
       <section v-else-if="active === 'vehicles'" class="panel">
         <div class="panel-top">
-          <h3>Manage Vehicles</h3>
-          <button class="primary" @click="openCreate">Add New Vehicle</button>
+          <h3>{{ $t('manageVehicles') }}</h3>
+          <button class="primary" @click="openCreate">{{ $t('addNewVehicle') }}</button>
         </div>
         <div class="stats compact">
           <article class="card">
-            <span>Total Vehicles</span>
+            <span>{{ $t('totalVehicles') }}</span>
             <h3>{{ totalVehicles }}</h3>
           </article>
           <article class="card">
             <span
-              ><span v-html="getStatusIcon('Available')"></span> Available</span
+              ><span v-html="getStatusIcon('Available')"></span>{{ $t('available') }}</span
             >
             <h3>{{ availableVehicles }}</h3>
           </article>
           <article class="card">
             <span
-              ><span v-html="getStatusIcon('Maintenance')"></span>
-              Maintenance</span
+              ><span v-html="getStatusIcon('Maintenance')"></span>{{ $t('maintenance') }}</span
             >
             <h3>{{ maintenanceVehicles }}</h3>
           </article>
           <article class="card">
-            <span>Potential/Day</span>
+            <span>{{ $t('potentialDay') }}</span>
             <h3>${{ potentialPerDay }}</h3>
           </article>
         </div>
         <div class="filters">
           <input
             v-model="search"
-            placeholder="Search vehicle name or model or branch"
+            :placeholder="t('searchVehiclePlaceholder')"
+            :aria-label="t('searchVehiclePlaceholder')"
           />
-          <select v-model="categoryFilter">
-            <option>All Categories</option>
-            <option v-for="c in categories" :key="c">{{ c }}</option>
+          <select v-model="categoryFilter" :aria-label="t('category')">
+            <option value="all">{{ $t('allCategories') }}</option>
+            <option v-for="c in categories" :key="c" :value="c">{{ categoryLabel(c) }}</option>
           </select>
-          <select v-model="statusFilter">
-            <option>All Status</option>
-            <option v-for="s in statuses" :key="s">{{ s }}</option>
+          <select v-model="statusFilter" :aria-label="t('status')">
+            <option value="all">{{ $t('allStatus') }}</option>
+            <option v-for="s in statuses" :key="s" :value="s">{{ statusLabel(s) }}</option>
           </select>
         </div>
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>Image</th>
-                <th>Vehicle</th>
-                <th>Category</th>
-                <th>Plate Number</th>
-                <th>Stock</th>
-                <th>Price/Day</th>
-                <th>Status</th>
-                <th>Created At</th>
-                <th>Actions</th>
+                <th>{{ $t('image') }}</th>
+                <th>{{ $t('vehicle') }}</th>
+                <th>{{ $t('category') }}</th>
+                <th>{{ $t('plateNumber') }}</th>
+                <th>{{ $t('stock') }}</th>
+                <th>{{ $t('pricePerDay') }}</th>
+                <th>{{ $t('status') }}</th>
+                <th>{{ $t('createdAt') }}</th>
+                <th>{{ $t('actions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -1676,7 +1819,8 @@ const iconSvg = (name) => {
                 <td>
                   <img
                     :src="v.image || sampleThumb"
-                    alt="Vehicle"
+                    :alt="v.name || t('vehicle')"
+                    @error="$event.target.src = sampleThumb"
                     style="
                       width: 50px;
                       height: 35px;
@@ -1694,25 +1838,25 @@ const iconSvg = (name) => {
                     {{ v.name }}
                   </span>
                 </td>
-                <td>{{ v.category }}</td>
+                <td>{{ categoryLabel(v.type || v.category) }}</td>
                 <td>{{ v.plate }}</td>
                 <td>{{ v.total_vehicles ?? 1 }}</td>
                 <td>${{ v.price }}</td>
                 <td>
                   <span :class="['status-badge', getStatusClass(v.status)]">
                     <span v-html="getStatusIcon(v.status)"></span>
-                    {{ v.status }}
+                    {{ statusLabel(v.status) }}
                   </span>
                 </td>
                 <td>{{ formatDate(v.createdAt) }}</td>
                 <td>
-                  <button @click="openEdit(v)" title="Edit">
+                  <button @click="openEdit(v)" :title="t('edit')" :aria-label="t('edit')">
                     <svg
                       viewBox="0 0 24 24"
                       width="16"
                       height="16"
                       fill="none"
-                      stroke="#000000"
+                      stroke="currentColor"
                       stroke-width="2"
                       stroke-linecap="round"
                       stroke-linejoin="round"
@@ -1726,14 +1870,15 @@ const iconSvg = (name) => {
                   <button
                     class="danger"
                     @click="confirmDelete(v)"
-                    title="Delete"
+                    :title="t('delete')"
+                    :aria-label="t('delete')"
                   >
                     <svg
                       viewBox="0 0 24 24"
                       width="16"
                       height="16"
                       fill="none"
-                      stroke="#000000"
+                      stroke="currentColor"
                       stroke-width="2"
                       stroke-linecap="round"
                       stroke-linejoin="round"
@@ -1745,8 +1890,11 @@ const iconSvg = (name) => {
                   </button>
                 </td>
               </tr>
-              <tr v-if="filteredVehicles.length === 0">
-                <td colspan="8" class="empty">No vehicles yet.</td>
+              <tr v-if="isLoadingVehicles && vehicles.length === 0">
+                <td colspan="9" class="empty">{{ $t('loading') }}</td>
+              </tr>
+              <tr v-else-if="filteredVehicles.length === 0">
+                <td colspan="9" class="empty">{{ vehicles.length ? $t('noVehiclesMatchFilters') : $t('noVehiclesYet') }}</td>
               </tr>
             </tbody>
           </table>
@@ -1754,11 +1902,11 @@ const iconSvg = (name) => {
       </section>
 
       <section v-else-if="active === 'my-shop'" class="my-shop-view">
-        <MyShop />
+        <MyShop @changed="onChildChanged" @navigate="(section) => active = section" />
       </section>
 
       <section v-else-if="active === 'settings'" class="settings-view">
-        <Setting />
+        <Setting @changed="onChildChanged" />
       </section>
     </main>
 
@@ -1766,8 +1914,8 @@ const iconSvg = (name) => {
       <div class="add-vehicle-modal">
         <!-- Header -->
         <div class="add-vehicle-header">
-          <h2>{{ editId ? "Edit Vehicle" : "Add New Vehicle" }}</h2>
-          <button class="close-btn" @click="modal = false">
+          <h2>{{ editId ? $t('editVehicle') : $t('addNewVehicle') }}</h2>
+          <button class="close-btn" @click="modal = false" :aria-label="t('close')">
             <svg
               viewBox="0 0 24 24"
               width="20"
@@ -1784,20 +1932,27 @@ const iconSvg = (name) => {
 
         <!-- Content -->
         <div class="add-vehicle-content">
-          <!-- Left Column -->
+          <!-- Left Column: step 1 -->
           <div class="add-vehicle-left">
+            <div class="vehicle-step-head">
+              <span class="vehicle-step-num" aria-hidden="true">1</span>
+              <div>
+                <strong>{{ $t('ownerGuide.vehicleForm.step1') }}</strong>
+                <small>{{ $t('ownerGuide.vehicleForm.step1Hint') }}</small>
+              </div>
+            </div>
             <!-- Vehicle Information -->
             <div class="form-card">
-              <h3 class="card-title">Vehicle Identification</h3>
+              <h3 class="card-title">{{ $t('vehicleIdentification') }}</h3>
               <div class="form-group">
-                <label>Vehicle Name</label>
+                <label>{{ $t('vehicleName') }}</label>
                 <input
                   v-model="form.name"
                   placeholder="e.g. 2023 Luxury Sedan White"
                 />
               </div>
               <div class="form-group">
-                  <label>Total Vehicles</label>
+                  <label>{{ $t('totalVehicles') }}</label>
                   <input
                     v-model="form.totalVehiclesInput"
                     type="number"
@@ -1807,16 +1962,14 @@ const iconSvg = (name) => {
                 </div>
               <div class="form-row">
                 <div class="form-group">
-                  <label>Category</label>
+                  <label>{{ $t('category') }}</label>
                   <select v-model="form.type">
-                    <option value="" disabled>Select Category</option>
-                    <option>Car</option>
-                    <option>Moto</option>
-                    <option>Bike</option>
+                    <option value="" disabled>{{ $t('selectCategory') }}</option>
+                    <option v-for="c in categories" :key="c" :value="c">{{ categoryLabel(c) }}</option>
                   </select>
                 </div>
                 <div class="form-group">
-                  <label>Brand</label>
+                  <label>{{ $t('brand') }}</label>
                   <input
                     v-model="form.brand"
                     placeholder="e.g. Toyota, Honda"
@@ -1824,23 +1977,94 @@ const iconSvg = (name) => {
                 </div>
               </div>
             </div>
-            <!-- Vehicle Information -->
+            <!-- Description -->
             <div class="form-card">
-              <h3 class="card-title">Booking</h3>
+              <h3 class="card-title">{{ $t('shopDescription') }}</h3>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>{{ $t('plateNumber') }}</label>
+                  <input v-model="form.plate" placeholder="e.g. ABC-1234" />
+                </div>
+                <div class="form-group" v-if="!isBicycleForm">
+                  <label>{{ $t('fuelType') }}</label>
+                  <select v-model="form.fuel">
+                    <option value="" disabled>{{ $t('selectFuel') }}</option>
+                    <option value="Petrol">{{ $t('petrol') }}</option>
+                    <option value="Diesel">{{ $t('diesel') }}</option>
+                    <option value="Electric">{{ $t('electric') }}</option>
+                    <option value="Hybrid">{{ $t('hybrid') }}</option>
+                  </select>
+                </div>
+                <div class="form-group" v-if="!isBicycleForm">
+                  <label>{{ $t('transmission') }}</label>
+                  <select v-model="form.transmission">
+                    <option value="" disabled>{{ $t('selectTransmission') }}</option>
+                    <option value="Automatic">{{ $t('automatic') }}</option>
+                    <option value="Manual">{{ $t('manual') }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-group mt-12">
+                <label>{{ $t('vehicleDescription') }}</label>
+                <textarea
+                  v-model="form.description"
+                  placeholder="Provide a detailed description of the vehicle features..."
+                ></textarea>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: steps 2 and 3 -->
+          <div class="add-vehicle-right">
+            <div class="vehicle-step-head">
+              <span class="vehicle-step-num" aria-hidden="true">2</span>
+              <div>
+                <strong>{{ $t('ownerGuide.vehicleForm.step2') }}</strong>
+                <small>{{ $t('ownerGuide.vehicleForm.step2Hint') }}</small>
+              </div>
+            </div>
+            <!-- Pricing & Status -->
+            <div class="form-card">
+              <h3 class="card-title">{{ $t('pricingAndStatus') }}</h3>
+              <div class="form-row">
+                <div class="form-group">
+                  <label>{{ $t('pricePerDayLabel') }}</label>
+                  <input
+                    v-model="form.price"
+                    type="number"
+                    placeholder="$ 0.00"
+                  />
+                </div>
+                <div class="form-group">
+                  <label>{{ $t('status') }}</label>
+                  <select v-model="form.status">
+                    <option v-for="st in statuses" :key="st" :value="st">{{ statusLabel(st) }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-group mt-12">
+                <label>{{ $t('shopName3') }}</label>
+                <input v-model="form.shop" class="shop-name-input" readonly />
+              </div>
+            </div>
+
+            <!-- Riders & extra fees (moved next to pricing) -->
+            <div class="form-card" v-if="!isBicycleForm">
+              <h3 class="card-title">{{ $t('booking') }}</h3>
               <div class="form-group">
 
-                  <label>Rider Details</label>
+                  <label>{{ $t('riderDetails') }}</label>
                   <select v-model="form.riderDetails">
-                    <option value="" disabled>Select Rider Details</option>
-                    <option>1 Rider</option>
-                    <option>2 Riders</option>
-                    <option>3 Riders</option>
-                    <option>4+ Riders</option>
+                    <option value="" disabled>{{ $t('selectRiderDetails') }}</option>
+                    <option value="1 Rider">{{ $t('oneRider') }}</option>
+                    <option value="2 Riders">{{ $t('twoRiders') }}</option>
+                    <option value="3 Riders">{{ $t('threeRiders') }}</option>
+                    <option value="4+ Riders">{{ $t('fourRiders') }}</option>
                   </select>
               </div>
               <div class="form-row">
                 <div class="form-group">
-                  <label>Insurance Fee ($)</label>
+                  <label>{{ $t('insuranceFee') }}</label>
                   <input
                     v-model="form.insuranceFee"
                     type="number"
@@ -1848,7 +2072,7 @@ const iconSvg = (name) => {
                   />
                 </div>
                 <div class="form-group">
-                  <label>Taxes & Fees ($)</label>
+                  <label>{{ $t('taxesFees') }}</label>
                   <input
                     v-model="form.taxesFee"
                     type="number"
@@ -1858,75 +2082,16 @@ const iconSvg = (name) => {
               </div>
             </div>
 
-            <!-- Description -->
-            <div class="form-card">
-              <h3 class="card-title">Description</h3>
-              <div class="form-row">
-                <div class="form-group">
-                  <label>Plate Number</label>
-                  <input v-model="form.plate" placeholder="e.g. ABC-1234" />
-                </div>
-                <div class="form-group">
-                  <label>Fuel Type</label>
-                  <select v-model="form.fuel">
-                    <option value="" disabled>Select Fuel</option>
-                    <option>Petrol</option>
-                    <option>Diesel</option>
-                    <option>Electric</option>
-                    <option>Hybrid</option>
-                  </select>
-                </div>
-                <div class="form-group">
-                  <label>Transmission</label>
-                  <select v-model="form.transmission">
-                    <option value="" disabled>Select Transmission</option>
-                    <option>Automatic</option>
-                    <option>Manual</option>
-                  </select>
-                </div>
-              </div>
-              <div class="form-group mt-12">
-                <label>Vehicle Description</label>
-                <textarea
-                  v-model="form.description"
-                  placeholder="Provide a detailed description of the vehicle features..."
-                ></textarea>
+            <div class="vehicle-step-head">
+              <span class="vehicle-step-num" aria-hidden="true">3</span>
+              <div>
+                <strong>{{ $t('ownerGuide.vehicleForm.step3') }}</strong>
+                <small>{{ $t('ownerGuide.vehicleForm.step3Hint') }}</small>
               </div>
             </div>
-          </div>
-
-          <!-- Right Column -->
-          <div class="add-vehicle-right">
-            <!-- Pricing & Status -->
-            <div class="form-card">
-              <h3 class="card-title">Pricing & Status</h3>
-              <div class="form-row">
-                <div class="form-group">
-                  <label>Price per Day ($)</label>
-                  <input
-                    v-model="form.price"
-                    type="number"
-                    placeholder="$ 0.00"
-                  />
-                </div>
-                <div class="form-group">
-                  <label>Status</label>
-                  <select v-model="form.status">
-                    <option>Available</option>
-                    <option>Rented</option>
-                    <option>Maintenance</option>
-                  </select>
-                </div>
-              </div>
-              <div class="form-group mt-12">
-                <label>Shop Name</label>
-                <input v-model="form.shop" class="shop-name-input" readonly />
-              </div>
-            </div>
-
             <!-- Vehicle Photos -->
             <div class="form-card">
-              <h3 class="card-title">Vehicle Photos</h3>
+              <h3 class="card-title">{{ $t('vehiclePhotos') }}</h3>
               <div
                 class="photo-upload-area"
                 @click="$refs.photoInput && $refs.photoInput.click()"
@@ -1936,6 +2101,7 @@ const iconSvg = (name) => {
                 <input
                   ref="photoInput"
                   type="file"
+                  accept="image/*"
                   @change="onPhotos"
                   style="display: none"
                 />
@@ -1952,13 +2118,13 @@ const iconSvg = (name) => {
                     <polyline points="7 10 12 5 17 10"></polyline>
                     <line x1="12" y1="5" x2="12" y2="16"></line>
                   </svg>
-                  <p>Click to upload or drag and drop</p>
-                  <span>PNG, JPG up to 10MB</span>
+                  <p>{{ $t('clickToUpload') }}</p>
+                  <span>{{ $t('uploadHint') }}</span>
                 </div>
                 <div v-else class="photo-preview">
                   <img :src="form.image" alt="Vehicle preview" />
                   <div class="photo-overlay">
-                    <span>Click to change</span>
+                    <span>{{ $t('clickToChange') }}</span>
                   </div>
                 </div>
               </div>
@@ -1979,10 +2145,8 @@ const iconSvg = (name) => {
             >
               <line x1="18" y1="6" x2="6" y2="18"></line>
               <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
-            Cancel
-          </button>
-          <button class="store-btn" @click="saveVehicle">
+            </svg>{{ $t('cancel') }}</button>
+          <button class="store-btn" @click="saveVehicle" :disabled="isSavingVehicle" :aria-busy="isSavingVehicle">
             <svg
               viewBox="0 0 24 24"
               width="16"
@@ -1997,15 +2161,10 @@ const iconSvg = (name) => {
               <polyline points="17 21 17 13 7 13 7 21"></polyline>
               <polyline points="7 3 7 8 15 8"></polyline>
             </svg>
-            {{ editId ? "Update Vehicle" : "Store Vehicle" }}
+            {{ isSavingVehicle ? $t('saving') : editId ? $t('updateVehicle') : $t('storeVehicle') }}
           </button>
         </div>
       </div>
-    </div>
-
-    <!-- Toast Notification -->
-    <div v-if="toast.show" :class="['toast', toast.type]">
-      {{ toast.message }}
     </div>
 
     <!-- Delete Confirmation Modal -->
@@ -2021,7 +2180,7 @@ const iconSvg = (name) => {
             width="48"
             height="48"
             fill="none"
-            stroke="#e74c3c"
+            stroke="#dc2626"
             stroke-width="2"
             stroke-linecap="round"
             stroke-linejoin="round"
@@ -2034,22 +2193,13 @@ const iconSvg = (name) => {
             <line x1="14" y1="11" x2="14" y2="17"></line>
           </svg>
         </div>
-        <h3 class="delete-title">Delete Vehicle</h3>
-        <p class="delete-message">
-          Are you sure you want to delete this vehicle?
-        </p>
+        <h3 class="delete-title">{{ $t('deleteVehicle') }}</h3>
+        <p class="delete-message">{{ $t('deleteVehicleConfirm') }}</p>
         <p class="delete-vehicle-name">{{ deleteVehicleName }}</p>
-        <p class="delete-warning">
-          This action cannot be undone. All associated data (maintenance
-          history, documents, photos, assignments) will be permanently removed.
-        </p>
+        <p class="delete-warning">{{ $t('deleteVehicleWarning') }}</p>
         <div class="delete-actions">
-          <button class="delete-cancel-btn" @click="cancelDelete">
-            Cancel
-          </button>
-          <button class="delete-confirm-btn" @click="removeVehicle">
-            Delete
-          </button>
+          <button class="delete-cancel-btn" @click="cancelDelete">{{ $t('cancel') }}</button>
+          <button class="delete-confirm-btn" @click="removeVehicle">{{ $t('delete') }}</button>
         </div>
       </div>
     </div>
@@ -2067,7 +2217,7 @@ const iconSvg = (name) => {
             height="40"
             viewBox="0 0 24 24"
             fill="none"
-            stroke="#f59e0b"
+            stroke="#d97706"
             stroke-width="2"
           >
             <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
@@ -2075,16 +2225,14 @@ const iconSvg = (name) => {
             <line x1="21" y1="12" x2="9" y2="12"></line>
           </svg>
         </div>
-        <h3 class="delete-title">Logout</h3>
-        <p class="delete-message">Are you sure you want to logout?</p>
+        <h3 class="delete-title">{{ $t('logout') }}</h3>
+        <p class="delete-message">{{ $t('confirmLogout') }}</p>
         <div class="delete-actions">
-          <button class="delete-cancel-btn" @click="cancelLogout">No</button>
+          <button class="delete-cancel-btn" @click="cancelLogout">{{ $t('no') }}</button>
           <button
             class="delete-confirm-btn logout-confirm-btn"
             @click="confirmLogout"
-          >
-            Yes
-          </button>
+          >{{ $t('yes') }}</button>
         </div>
       </div>
     </div>
@@ -2098,10 +2246,10 @@ const iconSvg = (name) => {
       <div class="shop-modal">
         <div class="shop-modal-header">
           <div>
-            <h2>{{ shop ? "Edit Shop" : "Create New Shop" }}</h2>
-            <p class="shop-modal-sub">Add a new rental shop (pending approval by default).</p>
+            <h2>{{ shop?.id ? $t('editShop') : $t('createNewShop') }}</h2>
+            <p class="shop-modal-sub">{{ $t('addANewRentalShopPendingApprovalByDefault') }}</p>
           </div>
-          <button class="close-btn" @click="shopModal = false">
+          <button class="close-btn" @click="shopModal = false" :aria-label="t('close')">
             <svg
               viewBox="0 0 24 24"
               width="20"
@@ -2152,8 +2300,8 @@ const iconSvg = (name) => {
                 </p>
               </div>
               <div class="shop-preview-status">
-                <span>Status</span>
-                <strong>{{ shop?.status || "Draft" }}</strong>
+                <span>{{ $t('status') }}</span>
+                <strong>{{ shop?.status || $t('statusNewShop') }}</strong>
               </div>
             </article>
 
@@ -2161,14 +2309,14 @@ const iconSvg = (name) => {
             <div class="upload-card">
               <div class="upload-card__header">
                 <div>
-                  <h3>Upload shop cover</h3>
-                  <p>Drop an image or click to browse files.</p>
+                  <h3>{{ $t('uploadShopCover') }}</h3>
+                  <p>{{ $t('dropAnImageOrClickToBrowseFiles2') }}</p>
                 </div>
               </div>
               <input
                 ref="shopImageInputRef"
                 type="file"
-                accept="image/png,image/jpeg,image/webp"
+                accept="image/*"
                 class="visually-hidden"
                 @change="onShopImageChange"
               />
@@ -2185,7 +2333,7 @@ const iconSvg = (name) => {
                     :src="shopImagePreview || shopForm.img_url"
                     alt="Shop preview"
                   />
-                  <span>Click to change</span>
+                  <span>{{ $t('clickToChange') }}</span>
                 </div>
                 <div v-else class="upload-placeholder">
                   <svg
@@ -2200,8 +2348,8 @@ const iconSvg = (name) => {
                     <path d="M9 15l7-8 7 8"></path>
                     <path d="M26 22v3a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-3"></path>
                   </svg>
-                  <p>Drop an image or click to browse files</p>
-                  <span>PNG, JPG or WebP up to 5MB</span>
+                  <p>{{ $t('dropAnImageOrClickToBrowseFiles') }}</p>
+                  <span>{{ $t('pngJpgOrWebpUpTo5mb') }}</span>
                 </div>
               </div>
             </div>
@@ -2209,23 +2357,23 @@ const iconSvg = (name) => {
             <div class="form-card">
               <div class="form-card__header">
                 <div>
-                  <h3>Shop Information</h3>
-                  <p>Fill in the key details to publish your shop listing quickly.</p>
+                  <h3>{{ $t('shopInformation') }}</h3>
+                  <p>{{ $t('fillInTheKeyDetailsToPublishYourShopListingQuickly') }}</p>
                 </div>
               </div>
               <div class="form-card__body">
                 <div class="field-grid two-column">
                   <label class="field">
-                    <span>Shop Name</span>
+                    <span>{{ $t('shopName3') }}</span>
                     <input
                       class="rounded-input"
                       v-model="shopForm.name"
                       type="text"
-                      placeholder="e.g. Berlin Elite Rentals"
+                      :placeholder="t('shopNamePlaceholder')"
                     />
                   </label>
                   <label class="field">
-                    <span>Address</span>
+                    <span>{{ $t('address') }} *</span>
                     <input
                       class="rounded-input"
                       v-model="shopForm.address"
@@ -2236,16 +2384,23 @@ const iconSvg = (name) => {
                 </div>
                 <div class="field-grid two-column">
                   <label class="field">
-                    <span>Location</span>
-                    <input
+                    <span>{{ $t('provinceCity2') }}</span>
+                    <select
                       class="rounded-input"
-                      v-model="shopForm.location"
-                      type="text"
-                      placeholder="City, Country"
-                    />
+                      v-model="shopForm.city_id"
+                    >
+                      <option value="" disabled>{{ $t('selectProvince2') }}</option>
+                      <option
+                        v-for="city in cities"
+                        :key="city.id"
+                        :value="city.id"
+                      >
+                        {{ city.name }}
+                      </option>
+                    </select>
                   </label>
                   <label class="field">
-                    <span>Phone</span>
+                    <span>{{ $t('shopPhone') }}</span>
                     <input
                       class="rounded-input"
                       v-model="shopForm.phone"
@@ -2255,7 +2410,25 @@ const iconSvg = (name) => {
                   </label>
                 </div>
                 <label class="field">
-                  <span>Description</span>
+                  <span>{{ $t('areaLocationHint') }}</span>
+                  <input
+                    class="rounded-input"
+                    v-model="shopForm.location"
+                    type="text"
+                    placeholder="e.g. Street 123, Khan ..."
+                  />
+                </label>
+                <label class="field full">
+                  <span>{{ $t('googleMapUrl') }}</span>
+                  <input
+                    class="rounded-input"
+                    v-model="shopForm.map_url"
+                    type="url"
+                    placeholder="Paste your Google Maps link here"
+                  />
+                </label>
+                <label class="field">
+                  <span>{{ $t('shopDescription') }}</span>
                   <textarea
                     class="rounded-input"
                     v-model="shopForm.description"
@@ -2269,16 +2442,14 @@ const iconSvg = (name) => {
         </div>
         </div>
         <div class="shop-modal-footer">
-          <button class="cancel-btn-modal" @click="shopModal = false">
-            Cancel
-          </button>
+          <button class="cancel-btn-modal" @click="shopModal = false">{{ $t('cancel') }}</button>
           <button
             class="save-shop-btn"
             @click="saveShop"
             :disabled="isLoadingShop"
           >
             {{
-              isLoadingShop ? "Saving..." : shop ? "Update Shop" : "Create Shop"
+              isLoadingShop ? $t('saving') : shop?.id ? $t('updateShop') : $t('createShop')
             }}
           </button>
         </div>
@@ -2303,42 +2474,67 @@ const iconSvg = (name) => {
     sans-serif;
 }
 
-.toast {
-  position: fixed;
-  bottom: 20px;
-  right: 20px;
-  padding: 14px 20px;
-  border-radius: 8px;
-  color: #0f172a;
-  font-weight: 500;
+.shop-dash-section {
+  padding: 20px;
+}
+
+.shop-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 60px 20px;
+  color: #475569;
   font-size: 14px;
-  z-index: 9999;
-  animation: slideIn 0.3s ease;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  min-width: 200px;
 }
 
-.toast.success {
-  background: #d1fae5;
-  border-left: 4px solid #10b981;
+.shop-spinner {
+  width: 36px;
+  height: 36px;
+  border: 3px solid #e2e8f0;
+  border-top-color: #2563eb;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
 }
 
-.toast.error {
-  background: #fee2e2;
-  border-left: 4px solid #ef4444;
-}
-
-@keyframes slideIn {
-  from {
-    transform: translateX(100%);
-    opacity: 0;
-  }
-
+@keyframes spin {
   to {
-    transform: translateX(0);
-    opacity: 1;
+    transform: rotate(360deg);
   }
 }
+
+.dashboard-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 16px 24px 0;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  color: #b91c1c;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.dashboard-retry-btn {
+  flex-shrink: 0;
+  padding: 8px 16px;
+  border: 1px solid #dc2626;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #dc2626;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dashboard-retry-btn:hover {
+  background: #dc2626;
+  color: #ffffff;
+}
+
 
 .status-badge {
   display: inline-flex;
@@ -2361,7 +2557,7 @@ const iconSvg = (name) => {
 }
 
 .status-badge.status-maintenance {
-  background: #fef3c7;
+  background: #fffbeb;
   color: #92400e;
 }
 
@@ -2376,12 +2572,12 @@ const iconSvg = (name) => {
 }
 
 .status-badge.maintenance {
-  background: #fef3c7;
+  background: #fffbeb;
   color: #92400e;
 }
 
 .edit-btn {
-  background: #3b82f6;
+  background: #2563eb;
   color: white;
   border: none;
   padding: 6px 12px;
@@ -2395,7 +2591,7 @@ const iconSvg = (name) => {
 }
 
 .delete-btn {
-  background: #ef4444;
+  background: #dc2626;
   color: white;
   border: none;
   padding: 6px 12px;
@@ -2431,7 +2627,7 @@ const iconSvg = (name) => {
 }
 
 .save-btn {
-  background: #10b981;
+  background: #16a34a;
   color: white;
   border: none;
   padding: 12px 24px;
@@ -2441,7 +2637,7 @@ const iconSvg = (name) => {
 }
 
 .save-btn:hover {
-  background: #059669;
+  background: #16a34a;
 }
 
 .page {
@@ -2612,6 +2808,7 @@ const iconSvg = (name) => {
   width: 48px;
   height: 48px;
   border-radius: 90px;
+  filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.3));
   object-fit: contain;
   display: block;
   position: relative;
@@ -2630,12 +2827,12 @@ const iconSvg = (name) => {
 .brand-name {
   font-size: 18px;
   font-weight: 700;
-  color: #111b36;
+  color: #ffffff;
   white-space: nowrap;
 }
 
 .brand-cyan {
-  color: #06b6d4;
+  color: #22d3ee;
 }
 
 .brand-tagline {
@@ -2650,7 +2847,7 @@ const iconSvg = (name) => {
   margin: 4px 0 0;
   font-size: 0.8rem;
   font-weight: 600;
-  color: #0f172a;
+  color: #e2e8f0;
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
@@ -2697,6 +2894,10 @@ const iconSvg = (name) => {
   padding: 12px 12px;
   margin-bottom: 6px;
   border: 1px solid transparent;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.9rem;
+  transition: all 0.2s ease;
   font-size: 14px;
   font-weight: 500;
   cursor: pointer;
@@ -2723,14 +2924,16 @@ const iconSvg = (name) => {
 }
 
 .menu-item:hover {
-  background: rgba(148, 163, 184, 0.08);
+  background: rgba(148, 163, 184, 0.12);
   color: #ffffff;
+  transform: translateX(2px);
 }
 
 .menu-item.active {
   background: rgba(34, 211, 238, 0.16);
   border-color: rgba(34, 211, 238, 0.32);
   color: #fff;
+  box-shadow: inset 3px 0 0 #22d3ee;
 }
 
 .menu-item.active .menu-icon {
@@ -2750,9 +2953,10 @@ const iconSvg = (name) => {
 .topbar {
   min-height: 64px;
   margin: 0 0 20px;
-  padding: 0 16px 0 20px;
-  border-bottom: 1px solid #dbe1ea;
-  background: #fff;
+  padding: 0 20px 0 24px;
+  border-bottom: 1px solid #e2e8f0;
+  background: rgba(255,255,255,0.92);
+  backdrop-filter: blur(10px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2762,21 +2966,47 @@ const iconSvg = (name) => {
   position: sticky;
   top: 0;
   z-index: 30;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.04);
 }
 
 .topbar h1 {
   margin: 0;
-  font-size: 18px;
-  font-weight: 600;
+  font-size: 1.1rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #0f172a;
+  letter-spacing: -0.01em;
+}
+
+.topbar-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 8px 0;
+}
+
+.topbar-desc {
+  margin: 2px 0 0;
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: #64748b;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+@media (max-width: 768px) {
+  .topbar-desc {
+    display: none;
+  }
+}
+
 .topbar-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex: 1;
   min-width: 0;
 }
@@ -2784,7 +3014,7 @@ const iconSvg = (name) => {
 .topbar-icon {
   width: 20px;
   height: 20px;
-  color: #1f2937;
+  color: #1e293b;
   display: inline-flex;
   align-items: center;
 }
@@ -2808,23 +3038,26 @@ const iconSvg = (name) => {
   align-items: center;
   gap: 8px;
   min-height: 36px;
-  padding: 0 12px;
+  padding: 0 14px;
   border-radius: 999px;
-  border: 1px solid #dbe1ea;
+  border: 1px solid #e2e8f0;
   background: #f8fafc;
-  color: #334155;
+  color: #475569;
   cursor: pointer;
-  transition:
-    background 0.2s ease,
-    border-color 0.2s ease,
-    color 0.2s ease,
-    transform 0.2s ease,
-    box-shadow 0.2s ease;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+.theme-toggle:hover {
+  border-color: #2563eb;
+  color: #2563eb;
+  box-shadow: 0 2px 8px rgba(37,99,235,0.1);
 }
 
 .theme-toggle:hover {
-  background: #eef2ff;
-  border-color: #c7d2fe;
+  background: #eff6ff;
+  border-color: #bfdbfe;
   color: #1d4ed8;
   transform: translateY(-1px);
   box-shadow: 0 10px 22px rgba(59, 130, 246, 0.12);
@@ -2889,7 +3122,7 @@ const iconSvg = (name) => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #ef4444;
+  background: #dc2626;
   border: 2px solid #fff;
   pointer-events: none;
 }
@@ -3086,7 +3319,7 @@ const iconSvg = (name) => {
 }
 
 .dropdown-item:hover svg {
-  color: #3b82f6;
+  color: #2563eb;
 }
 
 .dashboard-view {
@@ -3199,11 +3432,11 @@ const iconSvg = (name) => {
 
 .icon-sky {
   background: #e0f2fe;
-  color: #0284c7;
+  color: #0ea5e9;
 }
 
 .icon-orange {
-  background: #ffedd5;
+  background: #fffbeb;
   color: #d97706;
 }
 
@@ -3238,7 +3471,7 @@ const iconSvg = (name) => {
 }
 
 .activity-row small {
-  color: #6b7280;
+  color: #64748b;
   font-size: 12px;
 }
 
@@ -3305,7 +3538,7 @@ button {
 }
 
 .danger {
-  background: #ef4444;
+  background: #dc2626;
   color: #fff;
 }
 
@@ -3382,7 +3615,7 @@ label {
   align-items: center;
   justify-content: space-between;
   padding: 14px 18px 8px;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e2e8f0;
 }
 
 .modal-title {
@@ -4292,7 +4525,7 @@ textarea {
 
 .delete-vehicle-name {
   font-size: 14px;
-  color: #e74c3c;
+  color: #dc2626;
   font-weight: 600;
   margin: 0 0 16px;
   padding: 8px 16px;
@@ -4335,7 +4568,7 @@ textarea {
 .delete-confirm-btn {
   padding: 12px 24px;
   border: none;
-  background: #e74c3c;
+  background: #dc2626;
   border-radius: 8px;
   font-size: 14px;
   font-weight: 600;
@@ -4389,15 +4622,15 @@ textarea {
 }
 
 .add-vehicle-modal {
-  background: white;
-  border-radius: 12px;
+  background: #fcfcfd;
+  border-radius: 16px;
   width: 100%;
   max-width: 900px;
   max-height: 90vh;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 8px 30px rgba(15, 23, 42, 0.08), 0 2px 8px rgba(15, 23, 42, 0.04);
 }
 
 .add-vehicle-header {
@@ -4443,6 +4676,41 @@ textarea {
   flex: 1;
 }
 
+.vehicle-step-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: -8px;
+}
+
+.vehicle-step-num {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #2563eb;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.vehicle-step-head strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.vehicle-step-head small {
+  display: block;
+  font-size: 12px;
+  color: #64748b;
+  line-height: 1.4;
+}
+
 .add-vehicle-left,
 .add-vehicle-right {
   display: flex;
@@ -4451,10 +4719,11 @@ textarea {
 }
 
 .form-card {
-  background: white;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
+  background: #ffffff;
+  border: 1px solid #edf2f7;
+  border-radius: 12px;
   padding: 20px;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.02);
 }
 
 .card-title {
@@ -4477,32 +4746,42 @@ textarea {
 
 .form-group label {
   display: block;
-  font-size: 13px;
-  font-weight: 500;
-  color: #475569;
-  margin-bottom: 6px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #334155;
+  margin-bottom: 5px;
+  letter-spacing: -0.01em;
 }
 
 .form-group input,
 .form-group select,
 .form-group textarea {
   width: 100%;
-  padding: 10px 12px;
-  border: 1px solid #e2e8f0;
-  border-radius: 8px;
-  font-size: 14px;
-  color: #1a1a1a;
-  background: white;
-  transition: all 0.2s;
+  padding: 10px 13px;
+  border: 1.5px solid #e5e9ef;
+  border-radius: 10px;
+  font-size: 0.92rem;
+  color: #1e293b;
+  background: #fafbfc;
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
   box-sizing: border-box;
+  font-family: inherit;
+}
+
+.form-group input:hover,
+.form-group select:hover,
+.form-group textarea:hover {
+  background: #ffffff;
+  border-color: #d1d9e6;
 }
 
 .form-group input:focus,
 .form-group select:focus,
 .form-group textarea:focus {
   outline: none;
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+  border-color: #2563eb;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.08);
 }
 
 .form-group input::placeholder,
@@ -4541,21 +4820,23 @@ textarea {
 }
 
 .photo-upload-area {
-  border: 2px dashed #cbd5e1;
-  border-radius: 10px;
+  border: 2px dashed #dce2ec;
+  border-radius: 14px;
   padding: 32px;
   text-align: center;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all 0.25s ease;
   min-height: 200px;
   display: flex;
   align-items: center;
   justify-content: center;
+  background: #fafbfc;
 }
 
 .photo-upload-area:hover {
-  border-color: #3b82f6;
-  background: #f8fafc;
+  border-color: #60a5fa;
+  background: #f0f2ff;
+  border-style: solid;
 }
 
 .upload-placeholder {
@@ -4625,58 +4906,70 @@ textarea {
 
 .discard-btn {
   padding: 10px 20px;
-  border: 1px solid #cbd5e1;
-  background: white;
-  border-radius: 8px;
+  border: 1.5px solid #e5e9ef;
+  background: transparent;
+  border-radius: 10px;
   font-size: 14px;
   font-weight: 500;
-  color: #475569;
+  color: #64748b;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all 0.2s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .discard-btn:hover {
-  border-color: #94a3b8;
-  color: #1a1a1a;
+  border-color: #d1d9e6;
+  color: #334155;
+  background: #f8fafc;
 }
 
 .store-btn {
   padding: 10px 24px;
   border: none;
-  background: #3b82f6;
-  border-radius: 8px;
+  background: #1e293b;
+  border-radius: 10px;
   font-size: 14px;
   font-weight: 600;
   color: white;
   cursor: pointer;
-  transition: all 0.2s;
-  display: flex;
+  transition: all 0.2s ease;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
+  letter-spacing: -0.01em;
 }
 
 .store-btn:hover {
-  background: #2563eb;
+  background: #0f172a;
+  transform: translateY(-1px);
+}
+
+.store-btn:active {
+  transform: translateY(0);
 }
 
 .cancel-btn-modal {
   padding: 10px 20px;
-  border: 1px solid #e2e8f0;
-  background: white;
-  border-radius: 8px;
+  border: 1.5px solid #e5e9ef;
+  background: transparent;
+  border-radius: 10px;
   font-size: 14px;
   font-weight: 500;
   color: #64748b;
   cursor: pointer;
-  transition: all 0.2s;
-  display: flex;
+  transition: all 0.2s ease;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .cancel-btn-modal:hover {
-  background: #f1f5f9;
+  border-color: #d1d9e6;
   color: #334155;
+  background: #f8fafc;
 }
 
 @media (max-width: 768px) {
@@ -4935,7 +5228,7 @@ textarea {
   margin: 0;
   font-size: 1.15rem;
   font-weight: 700;
-  color: #1f2937;
+  color: #1e293b;
 }
 
 .shop-preview-info p {
@@ -4964,7 +5257,7 @@ textarea {
   padding: 10px 16px;
   border-radius: 16px;
   background: #f5f6fb;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e2e8f0;
   font-size: 0.85rem;
   color: #475569;
 }
@@ -5013,7 +5306,7 @@ textarea {
 }
 
 .upload-dropzone {
-  border: 2px dashed rgba(249, 115, 22, 0.6);
+  border: 2px dashed rgba(37, 99, 235, 0.6);
   border-radius: 18px;
   padding: 28px;
   text-align: center;
@@ -5029,8 +5322,8 @@ textarea {
 }
 
 .upload-dropzone.is-active {
-  border-color: #f97316;
-  background: #fff3e0;
+  border-color: #2563eb;
+  background: #eff6ff;
 }
 
 .upload-preview {
@@ -5126,8 +5419,8 @@ textarea {
 .field select:focus,
 .field textarea:focus {
   outline: none;
-  border-color: #f97316;
-  box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.15);
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
 }
 
 .visually-hidden {
@@ -5154,16 +5447,16 @@ textarea {
   padding: 12px 28px;
   border: none;
   border-radius: 999px;
-  background: #f97316;
+  background: #2563eb;
   color: #fff;
   font-weight: 600;
   cursor: pointer;
   transition: background 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
-  box-shadow: 0 10px 25px rgba(249, 115, 22, 0.25);
+  box-shadow: 0 10px 25px rgba(37, 99, 235, 0.25);
 }
 
 .save-shop-btn:hover:not(:disabled) {
-  background: #ea580c;
+  background: #1d4ed8;
   transform: translateY(-1px);
 }
 
@@ -5201,16 +5494,12 @@ textarea {
   }
 }
 
-.notification-wrapper {
-  position: relative;
-  margin-right: 16px;
-}
-
 .notification-btn {
   position: relative;
   border: none;
   background: transparent;
   padding: 0;
+  margin-right: 16px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -5229,7 +5518,7 @@ textarea {
   position: absolute;
   top: 4px;
   right: 4px;
-  background: #ef4444;
+  background: #dc2626;
   color: #fff;
   font-size: 0.7rem;
   padding: 2px 6px;
@@ -5237,42 +5526,24 @@ textarea {
   font-weight: 700;
 }
 
-.notification-popup {
-  position: absolute;
-  top: 48px;
-  right: 0;
-  z-index: 1200;
-}
-
-
-.notification-fade-enter-active,
-.notification-fade-leave-active {
-  transition: opacity 0.2s ease;
-}
-
-.notification-fade-enter-from,
-.notification-fade-leave-to {
-  opacity: 0;
-}
-
 .page.dark-theme {
-  background: #060f1d;
+  background: #0f172a;
   color: #e2e8f0;
 }
 
 .page.dark-theme .main {
-  background: linear-gradient(180deg, #081120 0%, #0f172a 100%);
+  background: #0f172a;
 }
 
 .page.dark-theme .sidebar {
-  background: #071121;
-  color: #bfd0ee;
-  border-right-color: #182742;
+  background: #0f172a;
+  color: #cbd5e1;
+  border-right-color: #1e293b;
 }
 
 .page.dark-theme .sidebar-toggle {
-  background: #121d31;
-  border-color: #24344f;
+  background: #1e293b;
+  border-color: #334155;
   box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
 }
 
@@ -5281,7 +5552,7 @@ textarea {
 .page.dark-theme .menu-label,
 .page.dark-theme .sidebar-profile-btn,
 .page.dark-theme .sidebar-user-info p {
-  color: #9fb2d4;
+  color: #94a3b8;
 }
 
 .page.dark-theme .sidebar-user-info strong,
@@ -5292,18 +5563,18 @@ textarea {
 }
 
 .page.dark-theme .menu-item:hover {
-  background: #102142;
+  background: rgba(59, 130, 246, 0.12);
   color: #f8fafc;
 }
 
   .page.dark-theme .menu-item.active {
-    background: #12264c;
+    background: rgba(59, 130, 246, 0.18);
   }
 
 
 .page.dark-theme .topbar {
-  background: rgba(10, 18, 32, 0.95);
-  border-bottom-color: #20314b;
+  background: rgba(15, 23, 42, 0.96);
+  border-bottom-color: #1e293b;
   box-shadow: 0 14px 30px rgba(0, 0, 0, 0.28);
 }
 
@@ -5338,27 +5609,27 @@ textarea {
 }
 
 .page.dark-theme .theme-toggle {
-  background: #111b2f;
-  border-color: #24344f;
+  background: #1e293b;
+  border-color: #334155;
   color: #dbeafe;
 }
 
 .page.dark-theme .theme-toggle:hover {
-  background: #18253d;
-  border-color: #36527d;
+  background: #334155;
+  border-color: #475569;
   color: #ffffff;
 }
 
 .page.dark-theme .bell-btn {
-  background: #111b2f;
-  border-color: #24344f;
+  background: #1e293b;
+  border-color: #334155;
   color: #cbd5e1;
 }
 
 .page.dark-theme .bell-btn:hover,
 .page.dark-theme .user-dropdown:hover {
-  background: #162235;
-  border-color: #31445f;
+  background: #334155;
+  border-color: #475569;
   color: #f8fafc;
 }
 
@@ -5381,8 +5652,8 @@ textarea {
 .page.dark-theme .delete-modal,
 .page.dark-theme .shop-modal,
 .page.dark-theme .form-card {
-  background: #111a2d;
-  border-color: #22314a;
+  background: #1e293b;
+  border-color: #334155;
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.28);
 }
 
@@ -5391,12 +5662,12 @@ textarea {
 .page.dark-theme .shop-modal-footer,
 .page.dark-theme .add-vehicle-header,
 .page.dark-theme .add-vehicle-footer {
-  background: #0d1627;
-  border-color: #22314a;
+  background: #1e293b;
+  border-color: #334155;
 }
 
 .page.dark-theme .dropdown-divider {
-  background: #22314a;
+  background: #334155;
 }
 
 .page.dark-theme table {
@@ -5408,7 +5679,7 @@ textarea {
 }
 
 .page.dark-theme tbody tr {
-  border-bottom-color: #1f2b40;
+  border-bottom-color: #334155;
 }
 
 .page.dark-theme tbody tr:hover {
@@ -5420,9 +5691,9 @@ textarea {
 .page.dark-theme textarea,
 .page.dark-theme .rounded-input,
 .page.dark-theme .shop-name-input[readonly] {
-  background: #0b1322;
+  background: #0f172a;
   color: #e2e8f0;
-  border-color: #22314a;
+  border-color: #334155;
 }
 
 .page.dark-theme input:not([type="checkbox"]):not([type="radio"]):not([type="file"])::placeholder,
@@ -5434,12 +5705,12 @@ textarea {
 .page.dark-theme select:focus,
 .page.dark-theme textarea:focus,
 .page.dark-theme .rounded-input:focus {
-  border-color: #3b82f6;
+  border-color: #2563eb;
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.18);
 }
 
 .page.dark-theme .delete-icon-wrapper {
-  background: rgba(239, 68, 68, 0.12);
+  background: rgba(220, 38, 38, 0.12);
 }
 
 .page.dark-theme .delete-title,
@@ -5448,61 +5719,19 @@ textarea {
 }
 
 .page.dark-theme .delete-cancel-btn {
-  background: #111a2d;
-  border-color: #2a3953;
+  background: #1e293b;
+  border-color: #334155;
 }
 
 .page.dark-theme .delete-cancel-btn:hover {
-  background: #172236;
-  border-color: #3b4d69;
+  background: #334155;
+  border-color: #475569;
   color: #ffffff;
 }
 
 .page.dark-theme .delete-vehicle-name {
-  background: rgba(239, 68, 68, 0.14);
-  color: #fda4af;
-}
-
-.page.dark-theme .notification-popup :deep(.notification-panel) {
-  background: #111a2d;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.45);
-  border: 1px solid #22314a;
-}
-
-.page.dark-theme .notification-popup :deep(.notification-panel__header h3),
-.page.dark-theme .notification-popup :deep(.notification-item__title) {
-  color: #f8fafc;
-}
-
-.page.dark-theme .notification-popup :deep(.notification-panel__subtitle),
-.page.dark-theme .notification-popup :deep(.notification-item__description),
-.page.dark-theme .notification-popup :deep(.notification-item__time),
-.page.dark-theme .notification-popup :deep(.notification-panel__empty),
-.page.dark-theme .notification-popup :deep(.notification-panel__state) {
-  color: #94a3b8;
-}
-
-.page.dark-theme .notification-popup :deep(.notification-panel__state) {
-  background: #0b1322;
-}
-
-.page.dark-theme .notification-popup :deep(.notification-tab),
-.page.dark-theme .notification-popup :deep(.mark-read) {
-  background: #0b1322;
-  color: #cbd5e1;
-  border-color: #22314a;
-}
-
-.page.dark-theme .notification-popup :deep(.notification-tab.active),
-.page.dark-theme .notification-popup :deep(.view-all) {
-  background: #1d4ed8;
-  color: #ffffff;
-}
-
-.page.dark-theme .notification-popup :deep(.notification-item) {
-  background: #0d1627;
-  border-color: #22314a;
-  box-shadow: none;
+  background: rgba(220, 38, 38, 0.14);
+  color: #fca5a5;
 }
 
 @media (max-width: 700px) {

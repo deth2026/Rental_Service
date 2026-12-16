@@ -5,19 +5,18 @@
       <div class="receipt-header-blue">
         <div class="brand-section">
           <h1 class="brand-logo-white">CHONG CHOUL</h1>
-          <p class="brand-tagline-white">powered by MVL</p>
         </div>
-        <div class="receipt-title-kh-white">វិក្កយបត្រ</div>
+        <div class="receipt-title-kh-white">បង្កាន់ដៃ</div>
       </div>
 
       <!-- Main Amount with Blue Highlight -->
       <div class="amount-section-highlight">
-        <div class="amount-label-kh">ចំនួនទឹកប្រាក់សរុប (Total Amount)</div>
+        <div class="amount-label-kh">{{ $t('totalAmount') }}</div>
         <div class="main-amount-blue">
           <span class="currency">$</span>{{ totalAmount.toFixed(2) }}
         </div>
         <div :class="['payment-status-badge-fancy', paymentStatus]">
-          {{ paymentStatus === 'paid' ? 'បានបង់ប្រាក់ / PAID' : 'បង់ប្រាក់ពេលក្រោយ / PAY LATER' }}
+          {{ paymentStatusLabel }}
         </div>
       </div>
 
@@ -25,35 +24,35 @@
       <div class="details-section">
         <!-- New breakdown requested by user -->
         <div class="detail-row">
-          <span class="detail-label-kh">តម្លៃដើម / ១ ថ្ងៃ (Original Price / 1 Day)</span>
+          <span class="detail-label-kh">{{ $t('originalPrice1Day') }}</span>
           <span class="detail-value">${{ dailyRate.toFixed(2) }}</span>
         </div>
         <div class="detail-row">
-          <span class="detail-label-kh">រយៈពេលជួល (Rental Duration)</span>
-          <span class="detail-value">{{ totalDays }} {{ totalDays > 1 ? 'Days' : 'Day' }}</span>
-        </div>
-        <div class="detail-row" v-if="totalDays > 1">
-          <span class="detail-label-kh">តម្លៃបន្ថែម (Additional Days Price)</span>
-          <span class="detail-value">${{ (subtotal - (dailyRate * (props.riderCount || 1))).toFixed(2) }}</span>
+          <span class="detail-label-kh">{{ $t('rentalDuration') }}</span>
+          <span class="detail-value">{{ $t('dayCount', totalDays) }}</span>
         </div>
 
         <div class="total-divider"></div>
 
         <div class="detail-row">
-          <span class="detail-label-kh">តម្លៃសរុបយានយន្ត (Vehicle Subtotal)</span>
+          <span class="detail-label-kh">{{ $t('vehicleSubtotal') }}</span>
           <span class="detail-value">${{ subtotal.toFixed(2) }}</span>
         </div>
         <div class="detail-row" v-if="insurance > 0">
-          <span class="detail-label-kh">សេវាធានារ៉ាប់រង (Insurance)</span>
+          <span class="detail-label-kh">{{ $t('insurance') }}</span>
           <span class="detail-value">${{ insurance.toFixed(2) }}</span>
         </div>
+        <div class="detail-row" v-if="taxes > 0">
+          <span class="detail-label-kh">{{ $t('taxesFee') }}</span>
+          <span class="detail-value">${{ taxes.toFixed(2) }}</span>
+        </div>
         <div class="detail-row discount" v-if="discount > 0">
-          <span class="detail-label-kh">ការបញ្ចុះតម្លៃ (Discount)</span>
+          <span class="detail-label-kh">{{ $t('discount2') }}</span>
           <span class="detail-value">-${{ discount.toFixed(2) }}</span>
         </div>
         <div class="total-divider"></div>
         <div class="detail-row total-row-fancy">
-          <span class="detail-label-kh bold">សរុប (Grand Total)</span>
+          <span class="detail-label-kh bold">{{ $t('grandTotal') }}</span>
           <span class="detail-value bold-blue">${{ totalAmount.toFixed(2) }}</span>
         </div>
       </div>
@@ -62,52 +61,50 @@
       <!-- Information Grid -->
       <div class="info-grid-fancy">
         <div class="info-item">
-          <div class="info-label-kh-small">កាលបរិច្ឆេទ (Date & Time)</div>
+          <div class="info-label-kh-small">{{ $t('dateTime') }}</div>
           <div class="info-value-dark">{{ dateTime }}</div>
         </div>
-        <div class="info-item">
-          <div class="info-label-kh-small">ម្ចាស់ហាង (Shop Owner)</div>
-          <div class="info-value-dark verified">
-            {{ ownerName }} <i class="fas fa-check-circle check-icon"></i>
-          </div>
+        <div v-if="ownerName" class="info-item">
+          <div class="info-label-kh-small">{{ $t('shopOwner2') }}</div>
+          <div class="info-value-dark">{{ ownerName }}</div>
         </div>
-        <div class="info-item">
-          <div class="info-label-kh-small">យានយន្ត (Vehicle)</div>
+        <div v-if="vehicleName" class="info-item">
+          <div class="info-label-kh-small">{{ $t('vehicle2') }}</div>
           <div class="info-value-dark">{{ vehicleName }}</div>
         </div>
-        <div class="info-item">
-          <div class="info-label-kh-small">ផ្លាកលេខ (License Plate)</div>
+        <div v-if="plateNumber" class="info-item">
+          <div class="info-label-kh-small">{{ $t('licensePlate') }}</div>
           <div class="info-value-dark plate-tag">{{ plateNumber }}</div>
         </div>
-        <div class="info-item full-width">
-          <div class="info-label-kh-small">ទីតាំង (Pickup Location)</div>
+        <div v-if="rentalPeriod" class="info-item full-width">
+          <div class="info-label-kh-small">{{ $t('rentalPeriod') }}</div>
+          <div class="info-value-dark">{{ rentalPeriod }}</div>
+        </div>
+        <div v-if="address" class="info-item full-width">
+          <div class="info-label-kh-small">{{ $t('pickupLocation') }}</div>
           <div class="info-value-dark">
             <i class="fas fa-map-marker-alt map-icon-blue"></i> {{ address }}
           </div>
         </div>
         <div class="info-item">
-          <div class="info-label-kh-small">វិធីបង់ប្រាក់ (Payment Method)</div>
+          <div class="info-label-kh-small">{{ $t('paymentMethod2') }}</div>
           <div class="info-value-dark">{{ paymentMethodLabel }}</div>
         </div>
-        <div class="info-item">
-          <div class="info-label-kh-small">លេខទូរស័ព្ទ (Phone Number)</div>
-          <div class="info-value-dark">{{ customerPhone || 'N/A' }}</div>
+        <div v-if="customerPhone" class="info-item">
+          <div class="info-label-kh-small">{{ $t('phoneNumber2') }}</div>
+          <div class="info-value-dark">{{ customerPhone }}</div>
         </div>
-        <div class="info-item">
-          <div class="info-label-kh-small">លេខកក់ (Booking ID)</div>
-          <div class="info-value-dark">#{{ bookingId }}</div>
+        <div v-if="bookingId" class="info-item">
+          <div class="info-label-kh-small">{{ $t('bookingId2') }}</div>
+          <div class="info-value-dark">{{ bookingId }}</div>
         </div>
       </div>
 
       <!-- Footer -->
       <div class="receipt-footer-fancy">
         <div class="footer-brand-dark">CHONG CHOUL</div>
-        <div class="support-email-gray">support@chongchoul.com</div>
-        <div class="social-icons-blue">
-          <i class="fab fa-facebook"></i>
-          <i class="fab fa-instagram"></i>
-        </div>
-        <div class="thanks-note">Thank you for your booking!</div>
+        <div class="support-email-gray">{{ $t('supportChongchoulCom') }}</div>
+        <div class="thanks-note">{{ $t('thankYouForYourBooking') }}</div>
       </div>
     </div>
   </div>
@@ -115,31 +112,43 @@
 
 <script setup>
 import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
+
+const { t } = useI18n();
 
 const props = defineProps({
   bookingId: { type: [String, Number], default: '' },
   totalAmount: { type: Number, default: 0 },
   subtotal: { type: Number, default: 0 },
   insurance: { type: Number, default: 0 },
+  taxes: { type: Number, default: 0 },
   discount: { type: Number, default: 0 },
   dailyRate: { type: Number, default: 0 },
   totalDays: { type: Number, default: 1 },
   riderCount: { type: Number, default: 1 },
   dateTime: { type: String, default: () => new Date().toLocaleString() },
-  ownerName: { type: String, default: 'CHANTHEN ORN' },
+  ownerName: { type: String, default: '' },
   customerPhone: { type: String, default: '' },
-  vehicleName: { type: String, default: 'Koemseang' },
-  plateNumber: { type: String, default: 'N/A' },
-  address: { type: String, default: 'Phnom Penh' },
-  paymentMethod: { type: String, default: 'Cash' },
+  vehicleName: { type: String, default: '' },
+  plateNumber: { type: String, default: '' },
+  address: { type: String, default: '' },
+  rentalPeriod: { type: String, default: '' },
+  paymentMethod: { type: String, default: 'later' },
   paymentStatus: { type: String, default: 'pending' }
 });
 
 const paymentMethodLabel = computed(() => {
-  if (props.paymentMethod === 'qr') return 'QR Code';
-  if (props.paymentMethod === 'later') return 'Pay Later';
-  if (props.paymentMethod === 'bank_transfer') return 'Bank Transfer';
+  if (props.paymentMethod === 'qr') return t('payAbaKhqr');
+  if (props.paymentMethod === 'later') return t('payAtPickup');
+  if (props.paymentMethod === 'bank_transfer') return t('bankTransfer');
   return props.paymentMethod;
+});
+
+// Customers never see "PAID" here: the shop confirms QR payments afterwards.
+const paymentStatusLabel = computed(() => {
+  if (props.paymentStatus === 'paid') return t('paymentConfirmed');
+  if (props.paymentMethod === 'qr') return t('paymentPendingShop');
+  return t('payAtPickup');
 });
 </script>
 
@@ -166,7 +175,7 @@ const paymentMethodLabel = computed(() => {
 
 /* Blue Header Style */
 .receipt-header-blue {
-  background: linear-gradient(135deg, #0066ff 0%, #0052cc 100%);
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
   padding: 25px;
   display: flex;
   justify-content: space-between;
@@ -223,7 +232,7 @@ const paymentMethodLabel = computed(() => {
   font-size: 24px;
   vertical-align: super;
   margin-right: 4px;
-  color: #0066ff;
+  color: #2563eb;
 }
 
 .payment-status-badge-fancy {
@@ -267,7 +276,7 @@ const paymentMethodLabel = computed(() => {
 }
 
 .detail-row.discount .detail-value {
-  color: #ef4444;
+  color: #dc2626;
 }
 
 .total-divider {
@@ -284,7 +293,7 @@ const paymentMethodLabel = computed(() => {
 
 .bold-blue {
   font-weight: 900;
-  color: #0066ff;
+  color: #2563eb;
   font-size: 20px;
 }
 
@@ -322,7 +331,7 @@ const paymentMethodLabel = computed(() => {
 }
 
 .check-icon {
-  color: #10b981;
+  color: #16a34a;
   font-size: 14px;
 }
 
@@ -336,7 +345,7 @@ const paymentMethodLabel = computed(() => {
 }
 
 .map-icon-blue {
-  color: #0066ff;
+  color: #2563eb;
   margin-right: 4px;
 }
 
@@ -365,7 +374,7 @@ const paymentMethodLabel = computed(() => {
   display: flex;
   justify-content: center;
   gap: 20px;
-  color: #0066ff;
+  color: #2563eb;
   font-size: 20px;
   margin-bottom: 15px;
 }
